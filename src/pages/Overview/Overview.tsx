@@ -1,0 +1,171 @@
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Database, ShieldCheck } from 'lucide-react'
+import { useWorkspace } from '../../app/Workspace'
+import { useHealth, usePublished } from '../../hooks/useParking'
+import { SEARCH_AREA_LABEL } from '../../api/client'
+import { toParkingRecord } from '../../types/parking'
+import MapView from '../../components/maps/MapView'
+import {
+  ActivityList,
+  Badge,
+  EmptyState,
+  Metric,
+  PageHeader,
+  SectionHeader,
+  Select,
+} from '../../components/ui'
+import { formatNumber } from '../../utils/format'
+
+export default function Overview() {
+  const { mode } = useWorkspace()
+  const published = usePublished(0, 1)
+  const locations = usePublished(0, 25)
+  const health = useHealth()
+  const [layer, setLayer] = useState<'coverage' | 'published'>('coverage')
+  const [selected, setSelected] = useState<string>()
+  const records = useMemo(() => (locations.data?.data || []).map(toParkingRecord), [locations.data])
+  const chosen = records.find((r) => r.id === selected)
+  return (
+    <>
+      <PageHeader title="Overview">
+        <Select
+          label="Overview date range"
+          disabled
+          title="The public API returns current results; historical ranges are not supported."
+        >
+          <option>Current snapshot</option>
+        </Select>
+      </PageHeader>
+      <section className="metrics overview-metrics" aria-label="Overview metrics">
+        <Metric
+          label="Published parking spots"
+          value={mode === 'live' ? formatNumber(published.data?.pagination.total) : '—'}
+          note={
+            mode === 'demo'
+              ? 'Live measurements paused in demo mode'
+              : published.isError
+                ? 'Public search unavailable'
+                : SEARCH_AREA_LABEL
+          }
+        />
+        <Metric label="Pending submissions" note="Community submissions are not enabled" />
+        <Metric label="Search success rate" note="Search tracking is not available yet" />
+        <Metric label="Automated moderation" note="Automated moderation is not enabled" />
+      </section>
+      <section className="coverage-section">
+        <SectionHeader title="Parking Demand & Coverage">
+          <div className="segmented" aria-label="Future map modes">
+            {['Coverage gaps', 'Search demand', 'Community spots'].map((label) => (
+              <button key={label} disabled title={`${label} data is not available yet.`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </SectionHeader>
+        <div className="coverage-grid">
+          <div>
+            <MapView
+              records={layer === 'published' ? records : undefined}
+              selectedId={selected}
+              onSelect={setSelected}
+              message={
+                layer === 'coverage'
+                  ? 'Coverage analysis is not available yet'
+                  : mode === 'demo'
+                    ? 'Live locations are paused in demo mode'
+                    : locations.isError
+                      ? 'Published locations could not be loaded'
+                      : `${formatNumber(locations.data?.pagination.total)} published locations · 5 km search area`
+              }
+            />
+            <div className="map-caption">
+              <span className="legend-swatch" />
+              <span>
+                {layer === 'coverage'
+                  ? 'Base map only · no demand data'
+                  : 'Published locations · up to 25 results, not complete coverage'}
+              </span>
+              <button
+                className="text-link"
+                aria-pressed={layer === 'published'}
+                onClick={() => {
+                  setLayer(layer === 'published' ? 'coverage' : 'published')
+                  setSelected(undefined)
+                }}
+              >
+                {layer === 'coverage' ? 'Show published locations' : 'Show coverage view'}
+              </button>
+            </div>
+          </div>
+          <aside className="area-panel">
+            <p className="eyebrow">{chosen ? 'Selected published location' : 'Area overview'}</p>
+            <h2>{chosen ? chosen.name : 'Helsinki'}</h2>
+            <p className="area-context">{SEARCH_AREA_LABEL}</p>
+            <div className="area-panel-divider" />
+            {chosen ? (
+              <>
+                <Badge tone="success">Verified · published</Badge>
+                <p className="area-description">
+                  {chosen.source} · {chosen.category}
+                </p>
+              </>
+            ) : (
+              <>
+                <h3>Verified data comes first.</h3>
+                <p className="area-description">
+                  Demand and community data will support coverage analysis once available.
+                </p>
+                <Badge>Demand data unavailable</Badge>
+              </>
+            )}
+            <div className="area-panel-bottom">
+              <Link className="text-link" to="/parking-spots">
+                Explore parking spots
+              </Link>
+            </div>
+          </aside>
+        </div>
+      </section>
+      <div className="overview-bottom">
+        <section>
+          <SectionHeader title="FreePark Insights" icon={<Database className="accent" size={21} />}>
+            <Badge>Data quality</Badge>
+          </SectionHeader>
+          <EmptyState title="No data-quality report connected" small>
+            Source completeness, geometry errors and conflicts require a protected reporting API.
+          </EmptyState>
+          <div className="section-footnote">
+            <ShieldCheck size={16} aria-hidden="true" />
+            <span>Observations will use source evidence.</span>
+            <Link className="text-link" to="/analytics">
+              View analytics
+            </Link>
+          </div>
+        </section>
+        <section>
+          <SectionHeader title="Moderation Activity">
+            <Link className="text-link" to="/moderation">
+              View all
+            </Link>
+          </SectionHeader>
+          <ActivityList items={[]} empty="No moderation activity yet." />
+        </section>
+      </div>
+      <footer className="source-footer">
+        <span>Sources: OpenStreetMap · City of Helsinki</span>
+        <span>Last synchronization: unavailable</span>
+        <span className={`service-health ${health.isSuccess ? 'healthy' : ''}`}>
+          <span />
+          {mode === 'demo'
+            ? 'Live health paused'
+            : health.isSuccess
+              ? 'Public API responding'
+              : health.isLoading
+                ? 'Checking API…'
+                : 'Public API unavailable'}
+        </span>
+      </footer>
+    </>
+  )
+}

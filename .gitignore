@@ -155,3 +155,9 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Local dependency cache and browser QA artifacts
+.npm-cache/
+.sites-runtime/
+test-results/
+playwright-report/
