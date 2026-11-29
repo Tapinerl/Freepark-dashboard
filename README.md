@@ -19,7 +19,8 @@ npm run dev
 In the supplied workspace the Git repository is nested one level below the workspace root:
 
 ```powershell
-Set-Location C:\Users\ellio\freepark-dashboard\Freepark-dashboard
+git clone https://github.com/Tapinerl/Freepark-dashboard.git
+cd Freepark-dashboard
 npm ci
 Copy-Item .env.example .env
 npm run dev
