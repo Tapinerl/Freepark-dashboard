@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
+import { discoveryItem } from '../test/discoveryFixture'
 import { WorkspaceProvider } from './Workspace'
 import { AuthProvider } from '../auth/AuthProvider'
 import {
@@ -71,7 +72,7 @@ function posts() {
 }
 async function openReview(user: ReturnType<typeof userEvent.setup>) {
   await ready('Parking spots')
-  await user.click(screen.getByRole('button', { name: 'Under review' }))
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Verification' }), 'pending_review')
   await user.click(await screen.findByRole('button', { name: '60.17000, 24.94000' }))
   await screen.findByRole('heading', { name: 'Review operations' })
   await user.click(screen.getByText('Individual review actions'))
@@ -120,6 +121,26 @@ function workingSetBackend() {
         review: { ...review, state: reviewState, version: reviewState === 'rejected' ? 8 : 7 },
         effectiveState: reviewState,
       })
+    if (path === '/free-parking')
+      return Response.json({
+        scope: 'admin_source_reported',
+        ...page(
+          workingPool.map((row, index) => ({
+            ...discoveryItem,
+            id: row.id,
+            sourceRecordId: row.source_record_id,
+            geometry: row.geometry,
+            address: {
+              ...discoveryItem.address,
+              street: 'Test Street ' + (index + 1),
+              city: 'Helsinki',
+            },
+          })),
+          0,
+          14,
+          50,
+        ),
+      })
     if (path === '/candidates' && new URL(url).searchParams.get('kind') !== 'review')
       return Response.json(page(workingPool, 0, 14, 20))
     if (path.startsWith('/candidates/osm_dedicated/')) {
@@ -156,82 +177,167 @@ function workingSetBackend() {
   })
 }
 describe('authenticated dashboard', () => {
-  it('shows three scoped metrics and requires an explicit advanced choice for unknown imports', async () => {
-    workingSetBackend()
-    const original = fetchMock.getMockImplementation()!
-    const unknownId = '30000000-0000-4000-8000-000000000099'
-    const unknown = {
-      ...candidate,
-      id: unknownId,
-      source_record_id: unknownId,
-      eligibility: 'needs_review',
-      evidence: { fee: 'unknown', access: 'unknown' },
-    }
-    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
-      const u = new URL(url)
-      if (
-        u.pathname.endsWith('/candidates') &&
-        u.searchParams.get('eligibility') === 'needs_review'
-      )
-        return Response.json(page([unknown]))
-      if (u.pathname.endsWith(`/candidates/osm_dedicated/${unknownId}`))
-        return Response.json({
-          kind: unknown.kind,
-          id: unknownId,
-          observations: [],
-          evidence: {
-            ...evidenceRow,
-            id: unknownId,
-            raw_data: { tags: { 'addr:street': 'Unconfirmed Street' } },
-            dedicated_classification: unknown.evidence,
-          },
-        })
-      return original(url, init)
-    })
-    const { user } = mount('/parking-spots')
-    await ready('Parking spots')
-    await screen.findByRole('button', { name: 'Test Street 1, Helsinki' })
-    const summary = screen.getByRole('region', { name: 'Parking summary' })
-    expect(summary.querySelectorAll('.metric')).toHaveLength(3)
-    expect(within(summary).getByText('Potentially free').closest('.metric')).toHaveTextContent('14')
-    expect(within(summary).getByText('Under review').closest('.metric')).toHaveTextContent('3')
-    expect(within(summary).getByText('Published').closest('.metric')).toHaveTextContent('2')
-    expect(screen.queryByText(/Matching candidates/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Candidates' })).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('combobox', { name: 'Browse candidates' }).closest('details'),
-    ).not.toHaveAttribute('open')
-    expect(fetchMock.mock.calls.some(([url]) => url.includes('eligibility=needs_review'))).toBe(
-      false,
-    )
-    await user.click(screen.getByText('Advanced filters'))
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'needs_review',
-    )
-    await screen.findByRole('button', { name: 'Unconfirmed Street' })
-    expect(
-      screen.getByText(
-        'Unknown imported records. These locations have not been classified as free.',
-      ),
-    ).toBeInTheDocument()
-    expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(1)
-    expect(within(summary).getByText('Potentially free').closest('.metric')).toHaveTextContent('14')
-  })
-  it('shows unavailable metrics instead of inventory totals or invented zeroes when counts fail', async () => {
+  it('shows discovery across original classifications with separate summary units and map selection', async () => {
+    const items = ['public', 'customers', 'private', 'unknown'].map((access, index) => ({
+      ...discoveryItem,
+      id: `${discoveryItem.id}:${index}`,
+      access,
+      name: `Location ${index + 1}`,
+      ...(index === 3 ? { feeCategory: 'ambiguous', sourceReportedFeeStatus: 'ambiguous' } : {}),
+    }))
     fetchMock.mockImplementation(async (url: string) =>
-      url.includes('/candidates?') || url.endsWith('/dashboard')
-        ? Response.json({ status: 'error' }, { status: 500 })
+      new URL(url).pathname.endsWith('/free-parking')
+        ? Response.json({ scope: 'admin_source_reported', ...page(items, 0, 425, 50) })
         : mockBackend(url),
     )
-    mount('/parking-spots')
+    const { user } = mount('/parking-spots')
     await ready('Parking spots')
-    const summary = screen.getByRole('region', { name: 'Parking summary' })
-    await waitFor(() => expect(within(summary).getAllByText('Unavailable')).toHaveLength(3))
+    await screen.findByRole('button', { name: 'Location 1' })
+    expect(screen.getByRole('region', { name: 'Discovery summary' })).toHaveTextContent(
+      'Parking facilities',
+    )
+    expect(screen.getByRole('region', { name: 'Discovery summary' })).toHaveTextContent(
+      'Roadside sides',
+    )
+    expect(screen.getByText('Customers only', { selector: 'small' })).toBeInTheDocument()
+    expect(screen.getByText('Access unknown', { selector: 'small' })).toBeInTheDocument()
     expect(
-      Array.from(summary.querySelectorAll('.metric-value'), (node) => node.textContent),
-    ).toEqual(['—', '—', '—'])
+      screen.getByText(
+        '4 loaded of 425 matching source representations in this map area. More results are available on other pages.',
+      ),
+    ).toBeInTheDocument()
+    expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(4)
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('eligibility=free_candidate'))).toBe(
+      false,
+    )
+    await user.click(screen.getByRole('button', { name: 'Select first mapped source' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Location 1')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Unknown')
+    expect(screen.getByLabelText('Helsinki map')).toHaveAttribute('data-selected-id', items[0].id)
+    expect(posts()).toHaveLength(0)
   })
+  it('sends server access, fee and exact-duration filters to both discovery endpoints and resets paging', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = new URL(url)
+      if (u.pathname.endsWith('/free-parking'))
+        return Response.json({
+          scope: 'admin_source_reported',
+          ...page([discoveryItem], Number(u.searchParams.get('offset') || 0), 425, 50),
+        })
+      return mockBackend(url)
+    })
+    const { user } = mount('/parking-spots')
+    await screen.findByRole('button', { name: '60.17000, 24.94000' })
+    await user.click(screen.getByRole('button', { name: 'Next page' }))
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url]) => url.includes('/free-parking?') && url.includes('offset=50'),
+        ),
+      ).toBe(true),
+    )
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Parking access' }), 'customers')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Parking duration' }), '120')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Fee' }), 'conditional')
+    await waitFor(() => {
+      for (const endpoint of ['/free-parking?', '/free-parking/summary?'])
+        expect(
+          fetchMock.mock.calls.some(([url]) => {
+            const u = new URL(url)
+            return (
+              url.includes(endpoint) &&
+              u.searchParams.get('access') === 'customers' &&
+              u.searchParams.get('fee') === 'conditional' &&
+              u.searchParams.get('minStayMinutes') === '120' &&
+              u.searchParams.get('maxStayMinutes') === '120' &&
+              u.searchParams.get('offset') === '0' &&
+              u.searchParams.has('bbox')
+            )
+          }),
+        ).toBe(true)
+    })
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Parking duration' }), 'unknown')
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url]) => url.includes('duration=unknown') && !url.includes('StayMinutes'),
+        ),
+      ).toBe(true),
+    )
+    expect(posts()).toHaveLength(0)
+  })
+  it('can inspect unclassified roadside evidence without fabricating a review observation', async () => {
+    const side = {
+      ...discoveryItem,
+      id: `${discoveryItem.id}:right`,
+      sourceType: 'osm_roadside',
+      side: 'right',
+      originalClassification: null,
+      geometryMeaning: 'approximate_road_centerline',
+      qualityFlags: ['CLASSIFICATION_MISSING'],
+    }
+    fetchMock.mockImplementation(async (url: string) =>
+      new URL(url).pathname.endsWith('/free-parking')
+        ? Response.json({ scope: 'admin_source_reported', ...page([side]) })
+        : mockBackend(url),
+    )
+    const { user } = mount('/parking-spots')
+    await user.click(await screen.findByRole('button', { name: '60.17000, 24.94000' }))
+    expect(screen.getByRole('button', { name: 'Review parking' })).toBeDisabled()
+    expect(screen.getByRole('dialog')).toHaveTextContent('no current side observation')
+    expect(posts()).toHaveLength(0)
+  })
+  it('opens a linked discovery review and rejects through the review service without editing imports', async () => {
+    let rejected = false
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (init.method === 'POST') {
+        rejected = true
+        return Response.json({ data: { ...review, state: 'rejected', version: 8 } })
+      }
+      if (new URL(url).pathname.endsWith('/free-parking'))
+        return Response.json({
+          scope: 'admin_source_reported',
+          ...page([
+            {
+              ...discoveryItem,
+              reviews: [
+                { id: ids.review, state: 'pending_review', effectiveState: 'pending_review' },
+              ],
+            },
+          ]),
+        })
+      if (url.endsWith(`/reviews/${ids.review}`))
+        return Response.json({
+          ...inspection,
+          review: {
+            ...review,
+            state: rejected ? 'rejected' : 'pending_review',
+            version: rejected ? 8 : 7,
+          },
+          effectiveState: rejected ? 'rejected' : 'pending_review',
+        })
+      return mockBackend(url)
+    })
+    const { user } = mount('/parking-spots')
+    await user.click(await screen.findByRole('button', { name: '60.17000, 24.94000' }))
+    await user.click(screen.getByRole('button', { name: 'Review parking' }))
+    await user.click(await screen.findByRole('button', { name: 'Reject candidate' }))
+    expect(posts()).toHaveLength(0)
+    await user.type(
+      screen.getByLabelText('Reason (20–4000 characters)'),
+      'Inspection confirmed that parking is not free for public use.',
+    )
+    await user.click(screen.getByRole('button', { name: 'Review decision action' }))
+    await user.click(
+      screen.getByLabelText('I have inspected the current evidence, geometry and consequences.'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Confirm decision' }))
+    await waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0][0]).toContain(`/reviews/${ids.review}/decision`)
+    expect(JSON.parse(posts()[0][1].body)).toMatchObject({ state: 'rejected', expectedVersion: 7 })
+    expect(posts().some(([url]) => url.includes('/sources/'))).toBe(false)
+  })
+
   it('reuses saved evidence with a confirmation and publish click, without retyping notes', async () => {
     let current = {
       ...review,
@@ -325,6 +431,14 @@ describe('authenticated dashboard', () => {
     const { user } = mount('/parking-spots')
     await ready('Parking spots')
     await user.click(await screen.findByRole('button', { name: 'Test Street 1, Helsinki' }))
+    await user.click(screen.getByRole('button', { name: 'Review parking' }))
+    await user.type(
+      screen.getByLabelText('Review reason'),
+      'Inspect real signage and document parking permission.',
+    )
+    await user.click(screen.getByRole('button', { name: 'Review creation' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm create review' }))
+    await screen.findByRole('heading', { name: 'Review operations' })
     const quick = within(screen.getByRole('region', { name: 'Quick parking publication' }))
     const publish = quick.getByRole('button', { name: 'Verify, approve & publish' })
     expect(publish).toBeDisabled()
@@ -336,7 +450,7 @@ describe('authenticated dashboard', () => {
       'Mocked inspection notes documenting fee, public access, restrictions and exact location.'
     await user.type(quick.getByLabelText('Inspection notes'), note)
     expect(publish).toBeDisabled()
-    expect(posts()).toHaveLength(0)
+    expect(posts()).toHaveLength(1)
     await user.click(quick.getByLabelText(/^I checked the cited evidence and exact geometry/))
     await user.dblClick(publish)
     await screen.findByText(
@@ -353,187 +467,13 @@ describe('authenticated dashboard', () => {
     expect(body.evidence.fee.statement).toBe(note)
     expect(body.evidence.access.statement).toBe(note)
     expect(body.evidence.references[0].reference).toBe('https://example.invalid/inspected-sign.jpg')
-    expect(posts().every(([, init]) => JSON.parse(init.body).reason === note)).toBe(true)
-  })
-  it('starts with ten mapped claims, preserves removals on reload and replenishes explicitly', async () => {
-    workingSetBackend()
-    let mounted = mount('/parking-spots')
-    await ready('Parking spots')
-    await mounted.user.click(screen.getByText('Advanced filters'))
-    await mounted.user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'shortlist',
-    )
-    await waitFor(() =>
-      expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(10),
-    )
-    await screen.findByRole('button', { name: 'Test Street 1, Helsinki' })
-    const before = Array.from(document.querySelectorAll('tr[data-candidate-key]'), (row) =>
-      row.getAttribute('data-candidate-key'),
-    )
-    const first = document.querySelector('tr[data-candidate-key]')!
-    const removed = first.getAttribute('data-candidate-key')!
-    await mounted.user.click(
-      within(first as HTMLElement).getByRole('button', { name: /Remove .* from shortlist/ }),
-    )
-    await waitFor(() => expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(9))
-    expect(posts()).toHaveLength(0)
-    mounted.unmount()
-    mounted = mount('/parking-spots')
-    await ready('Parking spots')
-    await mounted.user.click(screen.getByText('Advanced filters'))
-    await mounted.user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'shortlist',
-    )
-    await waitFor(() => expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(9))
     expect(
-      Array.from(document.querySelectorAll('tr[data-candidate-key]'), (row) =>
-        row.getAttribute('data-candidate-key'),
-      ),
-    ).toEqual(before.filter((key) => key !== removed))
-    await mounted.user.click(screen.getByRole('button', { name: 'Replenish shortlist' }))
-    await waitFor(() =>
-      expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(10),
-    )
-    expect(document.querySelector(`tr[data-candidate-key="${removed}"]`)).not.toBeInTheDocument()
-    expect(posts()).toHaveLength(0)
-  })
-  it('keeps a removal made while replenishment is in flight after reload', async () => {
-    workingSetBackend()
-    let mounted = mount('/parking-spots')
-    await ready('Parking spots')
-    await mounted.user.click(screen.getByText('Advanced filters'))
-    await mounted.user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'shortlist',
-    )
-    await screen.findByRole('button', { name: 'Test Street 1, Helsinki' })
-    const removeFirst = async () => {
-      const row = document.querySelector('tr[data-candidate-key]')!
-      const key = row.getAttribute('data-candidate-key')!
-      await mounted.user.click(
-        within(row as HTMLElement).getByRole('button', { name: /Remove .* from shortlist/ }),
-      )
-      return key
-    }
-    await removeFirst()
-    const original = fetchMock.getMockImplementation()!
-    let release!: () => void
-    const pending = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let waiting = 0
-    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
-      if (new URL(url).pathname.endsWith('/candidates')) {
-        waiting++
-        await pending
-      }
-      return original(url, init)
-    })
-    await mounted.user.click(screen.getByRole('button', { name: 'Replenish shortlist' }))
-    await waitFor(() => expect(waiting).toBeGreaterThan(0))
-    const removed = await removeFirst()
-    await act(async () => {
-      release()
-    })
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Replenish shortlist' })).toBeEnabled(),
-    )
-    mounted.unmount()
-    mounted = mount('/parking-spots')
-    await ready('Parking spots')
-    await mounted.user.click(screen.getByText('Advanced filters'))
-    await mounted.user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'shortlist',
-    )
-    await waitFor(() => expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(9))
-    expect(document.querySelector(`tr[data-candidate-key="${removed}"]`)).not.toBeInTheDocument()
-    expect(posts()).toHaveLength(0)
-  })
-  it('filters only the loaded shortlist by known duration and connects map selection to details', async () => {
-    workingSetBackend()
-    const mounted = mount('/parking-spots')
-    const { user } = mounted
-    await ready('Parking spots')
-    await mounted.user.click(screen.getByText('Advanced filters'))
-    await mounted.user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'shortlist',
-    )
-    await screen.findByRole('button', { name: 'Test Street 1, Helsinki' })
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Free parking duration (loaded results only)' }),
-      '120',
-    )
-    await waitFor(() =>
-      expect(document.querySelectorAll('tr[data-candidate-key]').length).toBeGreaterThan(0),
-    )
-    for (const row of document.querySelectorAll('tr[data-candidate-key]'))
-      expect(row.querySelectorAll('td')[1]).not.toHaveTextContent('Unknown')
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Free parking duration (loaded results only)' }),
-      'any',
-    )
-    await user.click(screen.getByRole('button', { name: 'Select first mapped source' }))
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(
-      await screen.findByRole('heading', { name: 'Location and claimed parking rules' }),
-    ).toBeInTheDocument()
-  })
-  it('remembers a started review and keeps formal rejection separate from source data', async () => {
-    workingSetBackend()
-    let mounted = mount('/parking-spots')
-    await ready('Parking spots')
-    await mounted.user.click(screen.getByText('Advanced filters'))
-    await mounted.user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'shortlist',
-    )
-    await screen.findByRole('button', { name: 'Test Street 1, Helsinki' })
-    const first = document.querySelector('tr[data-candidate-key]') as HTMLElement
-    const key = first.getAttribute('data-candidate-key')!
-    await mounted.user.click(within(first).getByRole('button', { name: 'Review & publish' }))
-    await mounted.user.click(screen.getByRole('button', { name: 'Start review' }))
-    await mounted.user.type(
-      await screen.findByLabelText('Review reason'),
-      'Inspect genuine signs and confirm whether parking is actually free.',
-    )
-    await mounted.user.click(screen.getByRole('button', { name: 'Review creation' }))
-    await mounted.user.click(screen.getByRole('button', { name: 'Confirm create review' }))
-    await screen.findByRole('heading', { name: 'Review operations' })
-    mounted.unmount()
-    mounted = mount('/parking-spots')
-    await ready('Parking spots')
-    await mounted.user.click(screen.getByText('Advanced filters'))
-    await mounted.user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'shortlist',
-    )
-    const resume = await screen.findAllByRole('button', { name: 'Resume review' })
-    await mounted.user.click(resume[0])
-    await screen.findByRole('heading', { name: 'Review operations' })
-    await mounted.user.click(screen.getByRole('button', { name: 'Reject candidate' }))
-    expect(screen.getByLabelText('Decision state')).toHaveValue('rejected')
-    await mounted.user.type(
-      screen.getByLabelText('Reason (20–4000 characters)'),
-      'Inspected signs require payment; source claim is unsuitable.',
-    )
-    await mounted.user.click(screen.getByRole('button', { name: 'Review decision action' }))
-    await mounted.user.click(
-      screen.getByLabelText('I have inspected the current evidence, geometry and consequences.'),
-    )
-    await mounted.user.click(screen.getByRole('button', { name: 'Confirm decision' }))
-    await waitFor(() =>
-      expect(document.querySelector(`tr[data-candidate-key="${key}"]`)).not.toBeInTheDocument(),
-    )
-    expect(JSON.parse(posts().at(-1)![1].body).state).toBe('rejected')
-    expect(workingPool[0].eligibility).toBe('free_candidate')
-    expect(
-      fetchMock.mock.calls.every(([, init]) => !['PUT', 'PATCH', 'DELETE'].includes(init.method)),
+      posts()
+        .slice(1)
+        .every(([, init]) => JSON.parse(init.body).reason === note),
     ).toBe(true)
   })
+
   it('guards direct protected routes and supports password sign-in success', async () => {
     const { user, fake } = mount('/parking-spots', fakeAuth(null))
     expect(
@@ -688,111 +628,18 @@ describe('authenticated dashboard', () => {
     await user.click(screen.getByRole('switch'))
     expect(localStorage.getItem('freepark:compact')).toBe('true')
   })
-  it('defaults to all 425 free candidates and pages beyond the saved shortlist', async () => {
-    const inventory = Array.from({ length: 425 }, (_, index) => ({
-      ...candidate,
-      id: `30000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
-      source_record_id: `30000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
-    }))
-    fetchMock.mockImplementation(async (url: string) => {
-      const u = new URL(url)
-      if (u.pathname.endsWith('/candidates')) {
-        expect(u.searchParams.get('eligibility')).toBe('free_candidate')
-        expect(u.searchParams.has('bbox')).toBe(false)
-        const offset = Number(u.searchParams.get('offset'))
-        const limit = Number(u.searchParams.get('limit'))
-        return Response.json(
-          page(inventory.slice(offset, offset + limit), offset, inventory.length, limit),
-        )
-      }
-      const row = inventory.find((item) => u.pathname.endsWith(`/osm_dedicated/${item.id}`))
-      if (row)
-        return Response.json({
-          kind: row.kind,
-          id: row.id,
-          observations: [],
-          evidence: { ...evidenceRow, id: row.id },
-        })
-      return mockBackend(url)
-    })
+
+  it('maps verification and review status to supported backend eligibility filters', async () => {
     const { user } = mount('/parking-spots')
     await ready('Parking spots')
-    await waitFor(() =>
-      expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(25),
-    )
-    const summary = screen.getByRole('region', { name: 'Parking summary' })
-    expect(within(summary).getByText('Potentially free').closest('.metric')).toHaveTextContent(
-      '425',
-    )
-    expect(
-      screen.getByText('425 matching free candidates \u00b7 25 shown on this page'),
-    ).toBeInTheDocument()
-    expect(screen.getByText('Page 1 of 17')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Replenish shortlist' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Next page' }))
-    await waitFor(() =>
-      expect(document.querySelector('tr[data-candidate-key]')).toHaveAttribute(
-        'data-candidate-key',
-        `osm_dedicated:${inventory[25].id}`,
-      ),
-    )
-    expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(25)
-    expect(screen.getByText('Page 2 of 17')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Previous page' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: 'Previous page' }))
-    await waitFor(() =>
-      expect(document.querySelector('tr[data-candidate-key]')).toHaveAttribute(
-        'data-candidate-key',
-        `osm_dedicated:${inventory[0].id}`,
-      ),
-    )
-    expect(posts()).toHaveLength(0)
-  })
-  it('uses bounded server candidate pages and distinguishes same id by kind', async () => {
-    fetchMock.mockImplementation(async (url: string) =>
-      url.includes('/candidates?')
-        ? Response.json(
-            page(
-              [{ ...candidate }, { ...candidate, kind: 'city' }],
-              Number(new URL(url).searchParams.get('offset')),
-              30,
-              10,
-            ),
-          )
-        : mockBackend(url),
-    )
-    const { user } = mount('/parking-spots')
-    await ready('Parking spots')
-    await user.click(screen.getByText('Advanced filters'))
     await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Browse candidates' }),
-      'free_candidate',
+      screen.getByRole('combobox', { name: 'Verification' }),
+      'pending_review',
     )
-    expect(
-      (await screen.findAllByRole('button', { name: '60.17000, 24.94000' }))[0],
-    ).toBeInTheDocument()
-    expect(document.querySelectorAll('tr[data-candidate-key]')).toHaveLength(2)
-    await user.click(screen.getByRole('button', { name: 'Next page' }))
-    await waitFor(() =>
-      expect(
-        fetchMock.mock.calls.some(
-          ([url]) => url.includes('/candidates?') && url.includes('offset=25'),
-        ),
-      ).toBe(true),
-    )
-    expect(screen.queryByRole('textbox', { name: 'Search candidates' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'Sort candidates' })).not.toBeInTheDocument()
-  })
-  it('maps status tabs to supported backend eligibility filters', async () => {
-    const { user } = mount('/parking-spots')
-    await ready('Parking spots')
-    await user.click(screen.getByRole('button', { name: 'Under review' }))
     for (const eligibility of [
       'pending_review',
       'needs_more_evidence',
       'recheck_required',
-      'verified',
       'rejected',
     ]) {
       await user.selectOptions(screen.getByRole('combobox', { name: 'Review status' }), eligibility)
@@ -804,7 +651,7 @@ describe('authenticated dashboard', () => {
         ).toBe(true),
       )
     }
-    await user.click(screen.getByRole('button', { name: 'Published' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Verification' }), 'published')
     await waitFor(() =>
       expect(
         fetchMock.mock.calls.some(
@@ -829,7 +676,7 @@ describe('authenticated dashboard', () => {
     await within(dialog).findByText('Original parking tags and source payload')
     expect(within(dialog).getByText(/Proximity suggestions/)).toBeInTheDocument()
     expect(posts()).toHaveLength(0)
-    await user.click(within(dialog).getByRole('button', { name: 'Start review' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Review parking' }))
     await user.type(
       within(dialog).getByLabelText('Review reason'),
       'Inspect signage and document real parking permission.',
@@ -852,7 +699,10 @@ describe('authenticated dashboard', () => {
     )
     const { user } = mount('/parking-spots')
     await ready('Parking spots')
-    await user.click(screen.getByRole('button', { name: 'Under review' }))
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Verification' }),
+      'pending_review',
+    )
     await user.click(await screen.findByRole('button', { name: '60.17000, 24.94000' }))
     expect(await screen.findByText(/Backend membership permits inspection/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument()
@@ -1144,7 +994,9 @@ describe('authenticated dashboard', () => {
     )
     mount('/parking-spots')
     await ready('Parking spots')
-    expect(await screen.findByRole('alert')).toHaveTextContent('unexpected error')
+    await waitFor(() =>
+      expect(screen.getAllByRole('alert')[0]).toHaveTextContent('unexpected error'),
+    )
     expect(screen.queryByText('Demo data')).not.toBeInTheDocument()
     expect(screen.queryByText('0', { selector: '.metric-value' })).not.toBeInTheDocument()
   })

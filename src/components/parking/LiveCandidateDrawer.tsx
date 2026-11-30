@@ -315,13 +315,13 @@ export function SourceInspection({
     </>
   )
 }
-function CreateReview({
+export function CreateReview({
   candidate,
   onCreated,
   initialOpen = false,
   paused = false,
 }: {
-  candidate: Candidate
+  candidate: Pick<Candidate, 'source_record_id' | 'observation_id'>
   onCreated: (id: string) => void
   initialOpen?: boolean
   paused?: boolean
@@ -437,7 +437,13 @@ function CreateReview({
     </section>
   )
 }
-function ReviewInspection({ reviewId, onRejected }: { reviewId: string; onRejected?: () => void }) {
+export function ReviewInspection({
+  reviewId,
+  onRejected,
+}: {
+  reviewId: string
+  onRejected?: () => void
+}) {
   const { api } = useAuth()
   const detail = useAdminQuery(['review', reviewId], (signal) => api.review(reviewId, signal))
   const [offset, setOffset] = useState(0)

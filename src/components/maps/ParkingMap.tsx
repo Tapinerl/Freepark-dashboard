@@ -4,6 +4,8 @@ import type { Map as LibreMap, ExpressionSpecification } from 'maplibre-gl'
 import { MapPin } from 'lucide-react'
 import type { ParkingRecord } from '../../types/parking'
 import { geometryPositions } from '../../utils/parkingPresentation'
+import { discoveryColor } from '../../utils/discoveryPresentation'
+import type { MapBounds } from '../../utils/discoveryPresentation'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
@@ -13,15 +15,21 @@ export default function ParkingMap({
   selectedId,
   onSelect,
   message,
+  initialBounds,
+  onBoundsChange,
 }: {
   records?: ParkingRecord[]
   selectedId?: string
   onSelect?: (id: string) => void
   message?: string
+  initialBounds?: MapBounds
+  onBoundsChange?: (bounds: MapBounds) => void
 }) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<LibreMap | null>(null)
   const select = useRef(onSelect)
+  const viewport = useRef(onBoundsChange)
+  const startingBounds = useRef(initialBounds)
   const [failure, setFailure] = useState(false)
   const [rendered, setRendered] = useState<{
     data: FeatureCollection
@@ -32,7 +40,8 @@ export default function ParkingMap({
   const [dismissedPreview, setDismissedPreview] = useState<string>()
   useEffect(() => {
     select.current = onSelect
-  }, [onSelect])
+    viewport.current = onBoundsChange
+  }, [onSelect, onBoundsChange])
   const geojson = useMemo<FeatureCollection>(
     () => ({
       type: 'FeatureCollection',
@@ -48,6 +57,7 @@ export default function ParkingMap({
             side: r.side,
             roadside: r.candidate?.kind === 'osm_roadside' || r.side !== null,
             preview: r.source === 'Corrected preview',
+            discoveryColor: r.discovery ? discoveryColor(r.discovery) : null,
             stage:
               r.tab === 'Published'
                 ? 'published'
@@ -68,6 +78,7 @@ export default function ParkingMap({
   useEffect(() => {
     let disposed = false
     let instance: LibreMap | undefined
+    let resize: ResizeObserver | undefined
     import('maplibre-gl')
       .then(({ Map, NavigationControl, setWorkerUrl }) => {
         if (disposed || !container.current) return
@@ -80,6 +91,15 @@ export default function ParkingMap({
               'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
             center: [24.96, 60.19],
             zoom: 10.6,
+            ...(startingBounds.current
+              ? {
+                  bounds: [
+                    [startingBounds.current[0], startingBounds.current[1]],
+                    [startingBounds.current[2], startingBounds.current[3]],
+                  ] as [[number, number], [number, number]],
+                  fitBoundsOptions: { padding: 25 },
+                }
+              : {}),
             minZoom: 8,
             maxZoom: 19,
             maxBounds: [
@@ -89,9 +109,31 @@ export default function ParkingMap({
             attributionControl: { compact: true },
           })
           map.current = instance
+          resize = new ResizeObserver(() => instance?.resize())
+          resize.observe(container.current)
           instance.addControl(new NavigationControl({ showCompass: false }), 'top-left')
           instance.on('error', () => setFailure(true))
           instance.on('load', () => setFailure(false))
+          let boundsTimer: ReturnType<typeof setTimeout>
+          const reportBounds = () => {
+            clearTimeout(boundsTimer)
+            boundsTimer = setTimeout(() => {
+              if (!instance || disposed || !viewport.current) return
+              const bounds = instance.getBounds()
+              // Clamp to the supported Helsinki coverage; this also keeps queries under one square degree.
+              const clipped: MapBounds = [
+                Math.max(24.45, bounds.getWest()),
+                Math.max(59.97, bounds.getSouth()),
+                Math.min(25.65, bounds.getEast()),
+                Math.min(60.6, bounds.getNorth()),
+              ]
+              if (clipped[0] < clipped[2] && clipped[1] < clipped[3])
+                viewport.current(clipped.map((value) => Number(value.toFixed(5))) as MapBounds)
+            }, 350)
+          }
+          instance.on('load', reportBounds)
+          instance.on('moveend', reportBounds)
+          instance.on('remove', () => clearTimeout(boundsTimer))
         } catch {
           setFailure(true)
         }
@@ -99,6 +141,7 @@ export default function ParkingMap({
       .catch(() => setFailure(true))
     return () => {
       disposed = true
+      resize?.disconnect()
       instance?.remove()
       map.current = null
     }
@@ -120,6 +163,8 @@ export default function ParkingMap({
           'case',
           ['boolean', ['get', 'preview'], false],
           '#8b36b3',
+          ['!=', ['get', 'discoveryColor'], null],
+          ['coalesce', ['get', 'discoveryColor'], '#717b85'],
           ['boolean', ['get', 'roadside'], false],
           '#b66b00',
           [
@@ -223,7 +268,7 @@ export default function ParkingMap({
         ['==', 'id', selectedId || ''],
       ])
       const chosen = geojson.features.find((f) => f.id === selectedId)
-      {
+      if (!viewport.current) {
         const points = chosen
           ? geometryPositions(chosen.geometry)
           : geojson.features.flatMap((feature) => geometryPositions(feature.geometry))

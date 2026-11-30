@@ -2,6 +2,7 @@ import type { AuthChangeEvent, Session, SupabaseClient } from '@supabase/supabas
 import type { Candidate, Member, Review, ReviewDetail, Source } from '../api/admin'
 import type { Evidence } from '../api/reviewValidation'
 import { vi } from 'vitest'
+import { discoveryItem, discoverySummary } from './discoveryFixture'
 export const ids = {
   user: '10000000-0000-4000-8000-000000000001',
   source: '20000000-0000-4000-8000-000000000001',
@@ -214,6 +215,17 @@ export function mockBackend(url: string | URL | Request) {
   const path = u.pathname.replace('/api/admin/v1', '')
   let data: unknown = {}
   if (path === '/me') data = member
+  else if (path === '/free-parking/summary') data = discoverySummary
+  else if (path === '/free-parking')
+    data = {
+      scope: 'admin_source_reported',
+      ...page(
+        [discoveryItem],
+        Number(u.searchParams.get('offset') || 0),
+        1,
+        Number(u.searchParams.get('limit') || 25),
+      ),
+    }
   else if (path === '/dashboard') data = dashboard
   else if (path === '/candidates')
     data = page(

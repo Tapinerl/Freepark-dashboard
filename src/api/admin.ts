@@ -2,6 +2,8 @@ import { z } from 'zod'
 import * as c from './adminContract'
 import { candidateFilterSchema, pageInputSchema } from './reviewValidation'
 import type { CandidateFilters } from './reviewValidation'
+import { discoveryFilters, discoveryResponse, discoverySummary } from './discovery'
+import type { DiscoveryFilters } from './discovery'
 
 export const memberSchema = z
   .object({ issuer: z.string(), subject: z.uuid(), role: z.enum(['admin', 'read_only']) })
@@ -133,9 +135,40 @@ export function createAdminApi(access: Access, base = adminOrigin()) {
     ).toString()
   }
   const paging = (offset = 0, limit = 25) => pageInputSchema.parse({ offset, limit })
+  let discoveryPending: Promise<void> = Promise.resolve()
+  function discoveryRead<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+    const owner = access.epoch()
+    const result = discoveryPending.then(async () => {
+      signal?.throwIfAborted()
+      if (access.epoch() !== owner)
+        throw new AdminError('The account changed. Reload the current view.')
+      // Aborting fetch does not cancel PostgreSQL work. Let an active bounded GET
+      // finish before starting another discovery scan; discard canceled results.
+      const data = await request(path, schema)
+      signal?.throwIfAborted()
+      return data
+    })
+    discoveryPending = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
+  }
   return {
     contextVersion: () => access.epoch(),
     me: (signal?: AbortSignal) => request('/me', memberSchema, signal),
+    freeParking: (filters: DiscoveryFilters, signal?: AbortSignal) =>
+      discoveryRead(
+        `/free-parking?${query(discoveryFilters.parse(filters))}`,
+        discoveryResponse,
+        signal,
+      ),
+    freeParkingSummary: (filters: DiscoveryFilters, signal?: AbortSignal) =>
+      discoveryRead(
+        `/free-parking/summary?${query(discoveryFilters.parse(filters))}`,
+        discoverySummary,
+        signal,
+      ),
     candidates: (filters: CandidateFilters, signal?: AbortSignal) =>
       request(
         `/candidates?${query(candidateFilterSchema.parse(filters))}`,

@@ -8,6 +8,8 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     server: {
       port: 5173,
+      // Admin CORS allows this origin; silently choosing another port breaks sign-in.
+      strictPort: true,
       proxy: {
         // No admin routes and no mutations can pass through this development proxy.
         '^/backend/(health|api/parking-spots)': {

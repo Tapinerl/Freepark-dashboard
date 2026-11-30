@@ -668,14 +668,6 @@ small {
 .service-health.healthy > span {
   background: #277454;
 }
-.table-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line);
-  gap: 16px;
-  margin-top: 18px;
-}
 .tabs {
   display: flex;
   gap: 23px;
@@ -694,58 +686,12 @@ small {
   border-color: var(--blue);
   font-weight: 600;
 }
-.view-toggle {
-  display: flex;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 2px;
-  gap: 2px;
-}
-.view-toggle button {
-  display: grid;
-  place-items: center;
-  padding: 6px 8px;
-  border-radius: 3px;
-  color: #69747d;
-}
-.view-toggle button[aria-pressed='true'] {
-  background: #e5eef9;
-  color: var(--blue);
-}
 .filter-bar {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 18px 0 10px;
   flex-wrap: wrap;
-}
-.search-input {
-  display: flex;
-  align-items: center;
-  position: relative;
-  flex: 1;
-  min-width: 210px;
-  max-width: 400px;
-}
-.search-input svg {
-  position: absolute;
-  left: 11px;
-  color: #77818a;
-}
-.search-input input {
-  width: 100%;
-  height: 36px;
-  border: 1px solid #c5ccd2;
-  border-radius: 5px;
-  font-size: 0.8125rem;
-  padding: 8px 12px 8px 35px;
-  color: #141414;
-}
-.search-input input:disabled {
-  background: #fafbfc;
-}
-.search-input input::placeholder {
-  color: #6d7780;
 }
 .filter-bar .select-wrap select {
   font-size: 0.8125rem;
@@ -904,28 +850,13 @@ input[type='radio'] {
   flex-shrink: 0;
   margin-top: 2px;
 }
-.parking-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr);
-  gap: 16px;
-}
 .metrics.parking-metrics {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.parking-advanced {
-  margin: 0.75rem 0;
-}
-.parking-advanced > summary,
 .drawer-content > details > summary {
   cursor: pointer;
   color: var(--blue);
   padding: 0.65rem 0;
-}
-.parking-map-panel .map-frame {
-  height: 420px;
-}
-.parking-map-panel .table-context {
-  margin-top: 10px;
 }
 .detail-drawer {
   position: fixed;
@@ -1458,15 +1389,6 @@ input[type='radio'] {
     grid-template-columns: 190px 1fr;
     gap: 24px;
   }
-  .parking-split {
-    grid-template-columns: 1fr;
-  }
-  .parking-map-panel {
-    grid-row: 1;
-  }
-  .parking-map-panel .map-frame {
-    height: 300px;
-  }
   .analytics-grid {
     grid-template-columns: 1fr;
   }
@@ -1735,18 +1657,8 @@ input[type='radio'] {
   .tabs button {
     font-size: 0.8125rem;
   }
-  .table-toolbar {
-    gap: 10px;
-  }
-  .view-toggle button {
-    padding: 6px;
-  }
   .filter-bar {
     gap: 8px;
-  }
-  .search-input {
-    flex-basis: 100%;
-    max-width: none;
   }
   .filter-bar .select-wrap {
     flex: 1;
@@ -1983,9 +1895,6 @@ input[type='radio'] {
   [data-page='moderation'] .review-checks li {
     padding: 10px 0;
   }
-  [data-page='parking-spots'] .table-toolbar {
-    margin-top: 10px;
-  }
   .main-content[data-page='parking-spots'] {
     padding-bottom: 8px;
   }
@@ -2012,9 +1921,6 @@ input[type='radio'] {
   }
   [data-page='parking-spots'] .pagination {
     padding: 6px 12px;
-  }
-  [data-page='parking-spots'] .parking-map-panel .map-frame {
-    height: clamp(200px, calc(100dvh - 560px), 420px);
   }
   [data-page='analytics'] td {
     padding: 6px 12px;
@@ -2237,54 +2143,10 @@ textarea:focus-visible {
     padding: 0.6rem;
   }
 }
-.shortlist-summary {
-  display: flex;
-  align-items: center;
-  gap: 1.5rem;
-  padding: 1rem;
-  margin: 1rem 0;
-  background: #f6f9fd;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
-.shortlist-summary h2 {
-  font-size: 1rem;
-  margin-bottom: 0.35rem;
-}
-.shortlist-summary p,
 .report-explanation {
   font-size: 0.875rem;
   color: var(--muted);
   line-height: 1.55;
-}
-.shortlist-summary .button {
-  flex-shrink: 0;
-  margin-left: auto;
-}
-.shortlist-notice {
-  margin: 0.6rem 0;
-  padding: 0.65rem;
-  background: #f6f9fd;
-  font-size: 0.875rem;
-}
-.row-actions {
-  display: grid;
-  gap: 0.55rem;
-  justify-items: start;
-  min-width: 7rem;
-}
-.candidate-table th:last-child,
-.candidate-table td:last-child {
-  position: sticky;
-  right: 0;
-  background: #fff;
-  box-shadow: -1px 0 var(--line);
-}
-.candidate-table th:last-child {
-  background: #f7f8f9;
-}
-.candidate-table .row-selected td:last-child {
-  background: #eef4fc;
 }
 [data-page='analytics'] th small {
   display: block;
@@ -2293,9 +2155,6 @@ textarea:focus-visible {
   color: var(--muted);
   font-weight: 400;
   white-space: normal;
-}
-.restriction-note {
-  color: #875800 !important;
 }
 .map-selection-card {
   position: absolute;
@@ -2410,13 +2269,6 @@ textarea:focus-visible {
   min-width: 0;
 }
 @media (max-width: 700px) {
-  .shortlist-summary {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .shortlist-summary .button {
-    margin-left: 0;
-  }
   .classification-explanations {
     grid-template-columns: 1fr;
   }
@@ -2457,47 +2309,119 @@ textarea:focus-visible {
   justify-self: end;
   font-size: 0.8rem;
 }
+.main-content[data-page='parking-spots'] .discovery-map .map-frame {
+  height: clamp(340px, 55dvh, 620px);
+}
+.main-content[data-page='parking-spots'] > .filter-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.main-content[data-page='parking-spots'] > .filter-bar .select-wrap {
+  display: block;
+  min-width: 0;
+}
+.main-content[data-page='parking-spots'] > .filter-bar label {
+  position: static;
+  display: block;
+  width: auto;
+  height: auto;
+  clip: auto;
+  clip-path: none;
+  overflow: visible;
+  white-space: normal;
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.main-content[data-page='parking-spots'] > .filter-bar select {
+  width: 100%;
+}
+.main-content[data-page='parking-spots'] > .filter-bar svg {
+  bottom: 11px;
+}
+@media (max-width: 640px) {
+  .main-content[data-page='parking-spots'] > .filter-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.discovery-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding: 12px 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.discovery-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: #717b85;
+}
+.discovery-legend .legend-public::before {
+  background: #25794a;
+}
+.discovery-legend .legend-conditional::before {
+  background: #b66b00;
+}
+.discovery-legend .legend-conflict::before {
+  background: #a63a39;
+}
+.discovery-legend span:last-child::before {
+  display: none;
+}
+.discovery-results {
+  margin: 12px 0;
+  font-size: 0.85rem;
+}
+.discovery-table {
+  margin-bottom: 24px;
+}
+.discovery-table table {
+  table-layout: fixed;
+}
+.discovery-table th,
+.discovery-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.discovery-table th:first-child {
+  width: 32%;
+}
+.discovery-table th:last-child,
+.discovery-table td:last-child {
+  position: static;
+  box-shadow: none;
+}
+.discovery-table .badge {
+  white-space: normal;
+}
+.discovery-conditions {
+  padding-left: 20px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.discovery-warning {
+  background: #fff4dc;
+  color: #765411;
+  padding: 12px;
+  border-radius: 5px;
+  margin: 16px 0;
+  font-size: 0.85rem;
+}
+.discovery-search {
+  margin: 8px 0 16px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
 @media (max-width: 700px) {
   .map-selection-card {
     max-height: 45%;
     overflow: auto;
-  }
-  .candidate-table table {
-    table-layout: fixed;
-  }
-  .candidate-table th,
-  .candidate-table td {
-    padding: 10px 7px;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .candidate-table th:nth-child(1) {
-    width: 30%;
-  }
-  .candidate-table th:nth-child(2) {
-    width: 22%;
-  }
-  .candidate-table th:nth-child(3) {
-    width: 24%;
-  }
-  .candidate-table th:nth-child(4) {
-    width: 24%;
-  }
-  .candidate-table th:last-child,
-  .candidate-table td:last-child {
-    position: static;
-    box-shadow: none;
-  }
-  .candidate-table td small,
-  .candidate-table .badge,
-  .candidate-table .text-link {
-    white-space: normal;
-  }
-  .candidate-table .row-actions {
-    min-width: 0;
-  }
-  .candidate-table .row-link {
-    min-width: 0;
-    width: 100%;
   }
 }

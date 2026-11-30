@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Geometry } from 'geojson'
 import type { Candidate, CandidateInspection } from '../api/admin'
+import type { DiscoveryItem } from '../api/discovery'
 import { durationInfo, locationInfo, object, verificationStage } from '../utils/parkingPresentation'
 import type { DurationInfo, LocationInfo } from '../utils/parkingPresentation'
 
@@ -73,6 +74,7 @@ export const searchResponseSchema = z.object({
 export type PublicSpot = z.infer<typeof publicSpotSchema>
 export type ParkingTab = 'Candidates' | 'Under review' | 'Published' | 'Rejected'
 export type ParkingRecord = {
+  discovery?: DiscoveryItem
   location?: LocationInfo
   duration?: DurationInfo
   reviewId?: string

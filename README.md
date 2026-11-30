@@ -5,7 +5,7 @@ FreePark Admin is a dashboard for inspecting and managing free-parking data in H
 The dashboard includes:
 
 - An overview with inventory metrics and a map of published locations.
-- Candidate browsing with filters, map inspection, and an optional saved shortlist.
+- Map-based discovery of source-reported free parking, with access, fee, and duration filters.
 - Evidence-based review and publication workflows.
 - Source inventory, import history, and parking analytics.
 

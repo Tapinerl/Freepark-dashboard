@@ -1,17 +1,18 @@
-﻿import { useState } from 'react'
-import { List, Map, Search, ChevronLeft, ChevronRight } from 'lucide-react'
-import { useWorkspace } from '../../app/Workspace'
+import { useState } from 'react'
 import { useAuth } from '../../auth/AuthProvider'
-import { useAdminQuery, useDashboard } from '../../hooks/useAdmin'
-import { useShortlist } from '../../hooks/useShortlist'
+import { useWorkspace } from '../../app/Workspace'
+import { useAdminQuery } from '../../hooks/useAdmin'
 import { useCandidateRecords } from '../../hooks/useCandidateRecords'
+import type { DiscoveryFilters } from '../../api/discovery'
 import { demoRecords, filterCandidates } from '../../api/fixtures'
-import { isFreeCandidate } from '../../api/shortlist'
-import type { CandidateFilters } from '../../api/reviewValidation'
 import type { ParkingRecord } from '../../types/parking'
-import { candidateKey } from '../../types/parking'
-import { durationInfo, eligibilityLabel, matchesDuration } from '../../utils/parkingPresentation'
-import type { DurationFilter } from '../../utils/parkingPresentation'
+import {
+  toDiscoveryRecord,
+  accessLabels,
+  feeLabels,
+  HELSINKI_BOUNDS,
+} from '../../utils/discoveryPresentation'
+import type { MapBounds } from '../../utils/discoveryPresentation'
 import { formatNumber } from '../../utils/format'
 import {
   Badge,
@@ -22,610 +23,428 @@ import {
   LoadingState,
   Metric,
   PageHeader,
+  Pager,
   Select,
-  Tabs,
 } from '../../components/ui'
 import CandidateDrawer from '../../components/parking/CandidateDrawer'
+import DiscoveryDrawer from '../../components/parking/DiscoveryDrawer'
 import MapView from '../../components/maps/MapView'
 
-type ViewTab = 'Free parking candidates' | 'Under review' | 'Published'
-const liveTabs: ViewTab[] = ['Free parking candidates', 'Under review', 'Published']
+const PAGE_SIZE = 50
+const durationOptions = [
+  ['any', 'All durations'],
+  ['known', 'Known duration'],
+  ['unknown', 'Unknown duration'],
+  ['unlimited', 'Explicitly unlimited'],
+  ['30', '30 minutes'],
+  ['120', '2 hours'],
+  ['240', '4 hours'],
+  ['1440', '24 hours'],
+]
 export default function ParkingSpots() {
   const { mode } = useWorkspace()
-  const pageSize = 25
-  return <ParkingWorkspace key={mode} mode={mode} pageSize={pageSize} />
+  return <ParkingWorkspace key={mode} demo={mode === 'demo'} />
 }
-function ParkingWorkspace({ mode, pageSize }: { mode: 'live' | 'demo'; pageSize: number }) {
-  const demo = mode === 'demo'
-  const { api, member } = useAuth()
-  const [tab, setTab] = useState<ViewTab>('Free parking candidates')
-  const [browse, setBrowse] = useState('free_candidate')
-  const shortlistView = tab === 'Free parking candidates' && browse === 'shortlist'
-  const [source, setSource] = useState('all'),
-    [status, setStatus] = useState('active'),
-    [kind, setKind] = useState('all'),
-    [area, setArea] = useState('all')
-  const [search, setSearch] = useState(''),
-    [duration, setDuration] = useState<DurationFilter>('any')
-  const [pageStart, setPageStart] = useState(0),
-    [view, setView] = useState<'list' | 'split'>(demo ? 'list' : 'split')
-  const [selectedKey, setSelectedKey] = useState<string>(),
-    [drawer, setDrawer] = useState<ParkingRecord | null>(null)
-  const [notice, setNotice] = useState('')
-  const page = Math.floor(pageStart / pageSize)
-  const summary = useDashboard(),
-    shortlist = useShortlist(!demo && shortlistView)
-  const freeCount = useAdminQuery(['free-candidate-count'], (signal) =>
-    api.candidates({ eligibility: 'free_candidate', offset: 0, limit: 1 }, signal),
-  )
-  const filters: CandidateFilters = {
-    offset: page * pageSize,
-    limit: pageSize,
-    ...(tab !== 'Free parking candidates'
-      ? { kind: 'review' as const }
-      : kind !== 'all'
-        ? { kind: kind as CandidateFilters['kind'] }
-        : {}),
-    ...(source !== 'all'
-      ? { sourceType: source === 'OpenStreetMap' ? ('osm' as const) : ('helsinki_api' as const) }
-      : {}),
-    ...(tab === 'Published'
-      ? { eligibility: 'published' as const }
-      : tab === 'Under review' && status !== 'active'
-        ? {
-            eligibility: ([
-              'pending_review',
-              'needs_more_evidence',
-              'recheck_required',
-              'verified',
-              'rejected',
-            ].includes(status)
-              ? status
-              : 'pending_review') as CandidateFilters['eligibility'],
-          }
-        : tab === 'Free parking candidates'
-          ? {
-              eligibility:
-                browse === 'needs_review' ? ('needs_review' as const) : ('free_candidate' as const),
-            }
-          : {}),
-    ...(area === 'radius' ? { lon: 24.9384, lat: 60.1699, radius: 5000 } : {}),
-  }
-  const query = useAdminQuery(
-    ['candidates', filters],
-    (signal) => api.candidates(filters, signal),
-    !shortlistView,
-  )
-  const candidates = shortlistView ? shortlist.rows : query.data?.data || []
-  const enriched = useCandidateRecords(demo ? [] : candidates, true, shortlist.state.reviews)
-  const fixtureRows = filterCandidates(demoRecords, {
-    tab: tab === 'Free parking candidates' ? 'Candidates' : tab,
-    search,
+function ParkingWorkspace({ demo }: { demo: boolean }) {
+  const { api } = useAuth()
+  const [access, setAccess] = useState<DiscoveryFilters['access']>('all')
+  const [fee, setFee] = useState<DiscoveryFilters['fee']>('all')
+  const [source, setSource] = useState<DiscoveryFilters['source']>('all')
+  const [duration, setDuration] = useState('any')
+  const [verification, setVerification] = useState('source')
+  const [reviewStatus, setReviewStatus] = useState('pending_review')
+  const [bounds, setBounds] = useState<MapBounds>(HELSINKI_BOUNDS)
+  const [geography, setGeography] = useState(true)
+  const [offset, setOffset] = useState(0)
+  const [selected, setSelected] = useState<ParkingRecord | null>(null)
+  const [selectedId, setSelectedId] = useState<string>()
+  const [search, setSearch] = useState('')
+  const discovering = verification === 'source'
+  const minutes = /^\d+$/.test(duration) ? Number(duration) : undefined
+  const filters: DiscoveryFilters = {
+    access,
+    fee,
     source,
-    status:
-      tab === 'Free parking candidates'
-        ? browse === 'needs_review'
-          ? 'needs review'
-          : 'free candidate'
-        : 'all',
+    duration: minutes ? 'known' : (duration as DiscoveryFilters['duration']),
+    ...(minutes ? { minStayMinutes: minutes, maxStayMinutes: minutes } : {}),
+    ...(geography ? { bbox: bounds } : {}),
+  }
+  const discovery = useAdminQuery(
+    ['free-parking', filters, offset],
+    (signal) => api.freeParking({ ...filters, limit: PAGE_SIZE, offset }, signal),
+    discovering,
+  )
+  const summary = useAdminQuery(
+    ['free-parking-summary', filters],
+    (signal) => api.freeParkingSummary(filters, signal),
+    discovering,
+  )
+  const reviews = useAdminQuery(
+    ['candidates', 'review', verification, reviewStatus, geography ? bounds : null, offset],
+    (signal) =>
+      api.candidates(
+        {
+          kind: 'review',
+          eligibility: (verification === 'pending_review' ? reviewStatus : verification) as
+            | 'pending_review'
+            | 'needs_more_evidence'
+            | 'recheck_required'
+            | 'rejected'
+            | 'verified'
+            | 'published',
+          limit: PAGE_SIZE,
+          offset,
+          ...(geography ? { bbox: bounds } : {}),
+        },
+        signal,
+      ),
+    !discovering,
+  )
+  const enriched = useCandidateRecords(reviews.data?.data || [], !discovering)
+  const fixtureRows = filterCandidates(demoRecords, {
+    tab: 'Candidates',
+    search,
+    source: source === 'all' ? 'all' : 'OpenStreetMap',
+    status: 'all',
     sort: 'name-asc',
   })
-  const loadedRows = demo
-    ? fixtureRows.slice(page * pageSize, (page + 1) * pageSize)
-    : enriched.records.map((row) => ({ ...row, reviewId: shortlist.state.reviews[row.id] }))
-  const rows = loadedRows
-    .filter((row) => {
-      if (browse === 'needs_review')
-        return row.eligibility === (demo ? 'needs review' : 'needs_review')
-      if (tab === 'Under review' && status === 'rejected')
-        return row.verification === 'Rejected' || row.eligibility === 'rejected'
-      if (
-        row.fee === 'paid' ||
-        row.fee === 'conditional' ||
-        ['private', 'customers', 'permit_only', 'restricted'].includes(row.access || '') ||
-        row.duration?.conditional ||
-        row.verification === 'Rejected'
-      )
-        return false
-      if (tab === 'Free parking candidates')
-        return (
-          row.fee === 'free' && row.eligibility === (demo ? 'free candidate' : 'free_candidate')
-        )
-      return (
-        demo ||
-        [
-          'pending_review',
-          'needs_more_evidence',
-          'recheck_required',
-          'verified',
-          'published',
-        ].includes(row.eligibility)
-      )
-    })
-    .filter(
-      (row) =>
-        matchesDuration(
-          row.duration ||
-            durationInfo({
-              restrictions: { maxStayMinutes: row.maxStay, parkingDiscRequired: row.disc },
-            }),
-          duration,
-        ) &&
-        (!shortlistView || !search || row.name.toLowerCase().includes(search.toLowerCase())),
-    )
-  const active = shortlistView ? shortlist : query
-  const total = demo
-    ? fixtureRows.length
-    : shortlistView
-      ? shortlist.rows.length
-      : query.data?.pagination.total || 0
-  const admin = member?.role === 'admin' && !demo
+  const rows = demo
+    ? fixtureRows
+    : discovering
+      ? (discovery.data?.data || []).map(toDiscoveryRecord)
+      : enriched.records
+  const query = discovering ? discovery : reviews
+  const total = demo ? fixtureRows.length : query.data?.pagination.total
   function reset() {
-    setPageStart(0)
-    setSelectedKey(undefined)
-    setDrawer(null)
+    setOffset(0)
+    setSelected(null)
+    setSelectedId(undefined)
   }
-  function open(row: ParkingRecord) {
-    setSelectedKey(row.id)
-    setDrawer(row)
+  function select(record: ParkingRecord) {
+    setSelectedId(record.id)
+    setSelected(record)
   }
-  function remove(id: string) {
-    if (!shortlist.remove(id)) return
-    setNotice(
-      'Removed from your shortlist. Imported evidence and reviews are preserved. Use Replenish shortlist when you want a replacement.',
-    )
+  function viewport(next: MapBounds) {
+    if (next.every((value, index) => value === bounds[index])) return
+    setBounds(next)
+    if (geography) reset()
   }
   return (
     <>
       <PageHeader
         title="Parking spots"
-        description="Discover free parking, check the evidence and manage publication."
+        description="Find source-reported free parking and check who can use it."
       >
         <Badge tone={demo ? 'warning' : 'neutral'}>
-          {demo ? 'Demo data' : 'Parking management'}
+          {demo ? 'Demo data' : 'Source evidence and human verification'}
         </Badge>
       </PageHeader>
-      <section className="metrics parking-metrics" aria-label="Parking summary">
-        <Metric
-          label="Potentially free"
-          value={!demo && freeCount.isSuccess ? formatNumber(freeCount.data.pagination.total) : '—'}
-          note={
-            demo
-              ? 'Unavailable in demo mode'
-              : freeCount.isError
-                ? 'Unavailable'
-                : 'Source candidates, not verified locations'
-          }
-        />
-        <Metric
-          label="Under review"
-          value={!demo && summary.isSuccess ? formatNumber(summary.data.pendingReviews) : '—'}
-          note={demo || summary.isError ? 'Unavailable' : 'All active parking reviews'}
-        />
-        <Metric
-          label="Published"
-          value={!demo && summary.isSuccess ? formatNumber(summary.data.publishedSpots) : '—'}
-          note={demo || summary.isError ? 'Unavailable' : 'Publicly visible locations'}
-        />
-      </section>
-      <div className="table-toolbar">
-        <Tabs
-          options={liveTabs}
-          value={tab}
-          onChange={(value) => {
-            setTab(value)
-            setSearch('')
-            setStatus('active')
-            setBrowse('free_candidate')
-            setSource('all')
-            setKind('all')
-            setArea('all')
-            setDuration('any')
-            reset()
-          }}
-          label="Parking status"
-        />
-        <div className="view-toggle" aria-label="Parking view">
-          <button
-            aria-label="List view"
-            aria-pressed={view === 'list'}
-            onClick={() => setView('list')}
-          >
-            <List size={17} />
-          </button>
-          <button
-            aria-label="Map and list view"
-            aria-pressed={view === 'split'}
-            onClick={() => setView('split')}
-          >
-            <Map size={17} />
-          </button>
-        </div>
-      </div>
-      {shortlistView && (
-        <section className="shortlist-summary">
-          <div>
-            <h2>Free parking candidates</h2>
-            <p>
-              Saved locations with an explicit free-parking claim. Check each location before
-              publishing.
-            </p>
-          </div>
-          {admin && (
-            <button
-              className="button"
-              disabled={shortlist.isFetching || shortlist.rows.filter(isFreeCandidate).length >= 10}
-              onClick={() => {
-                shortlist.refill()
-                setNotice('Replenishment requested. Added records remain unverified source claims.')
-              }}
-            >
-              Replenish shortlist
-            </button>
+      {discovering && (
+        <>
+          <section className="metrics parking-metrics" aria-label="Discovery summary">
+            <Metric
+              label="Parking facilities"
+              value={
+                !demo && summary.isSuccess
+                  ? formatNumber(summary.data.dedicatedFacilities.total)
+                  : '\u2014'
+              }
+              note="Matching source facilities"
+            />
+            <Metric
+              label="Roadside sides"
+              value={
+                !demo && summary.isSuccess
+                  ? formatNumber(summary.data.roadsideSides.total)
+                  : '\u2014'
+              }
+              note="Matching logical sides"
+            />
+            <Metric
+              label="Road ways"
+              value={
+                !demo && summary.isSuccess
+                  ? formatNumber(summary.data.roadsideWays.withMatchingSides)
+                  : '\u2014'
+              }
+              note="Distinct ways with a matching side"
+            />
+          </section>
+          {!demo && summary.isError && (
+            <ErrorState message={summary.error.message} onRetry={() => void summary.refetch()} />
           )}
-        </section>
+          <p className="table-context">
+            {geography ? 'Current map area' : 'All stored coverage'} and discovery filters. These
+            are source representations, not individual parking spaces or verified locations.
+          </p>
+        </>
       )}
       <FilterBar>
-        {(demo || shortlistView) && (
-          <div className="search-input">
-            <Search size={17} aria-hidden="true" />
-            <input
-              aria-label="Search candidates"
-              placeholder="Search saved locations..."
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value)
-                reset()
-              }}
-            />
-          </div>
-        )}
-        {tab === 'Under review' && !demo && (
-          <Select
-            label="Review status"
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value)
-              reset()
-            }}
-          >
-            <option value="active">Active and verified</option>
-            <option value="pending_review">Pending review</option>
-            <option value="needs_more_evidence">Needs evidence</option>
-            <option value="recheck_required">Needs rechecking</option>
-            <option value="verified">Verified</option>
-            <option value="rejected">Rejected history</option>
-          </Select>
-        )}
         <Select
-          label="Free parking duration (loaded results only)"
-          value={duration}
+          label="Parking access"
+          value={access}
+          disabled={!discovering || demo}
           onChange={(event) => {
-            setDuration(event.target.value as DurationFilter)
-            setSelectedKey(undefined)
+            setAccess(event.target.value as DiscoveryFilters['access'])
+            reset()
           }}
         >
-          {[
-            ['any', 'Any duration'],
-            ['30', 'Up to 30 minutes'],
-            ['120', 'Up to 2 hours'],
-            ['240', 'Up to 4 hours'],
-            ['longer', 'More than 4 hours'],
-            ['unrestricted', 'No documented limit (explicit source)'],
-            ['unknown', 'Unknown duration'],
-          ].map(([value, label]) => (
+          <option value="all">All access</option>
+          <option value="public">Public</option>
+          <option value="customers">Customers only</option>
+          <option value="private">Private</option>
+          <option value="permit_restricted">Permit / restricted</option>
+          <option value="unknown">Unknown</option>
+          <option value="permissive">Permissive</option>
+        </Select>
+        <Select
+          label="Parking duration"
+          value={duration}
+          disabled={!discovering || demo}
+          onChange={(event) => {
+            setDuration(event.target.value)
+            reset()
+          }}
+        >
+          {durationOptions.map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
           ))}
         </Select>
-        {(search || duration !== 'any') && (
-          <button
-            className="text-link"
-            onClick={() => {
-              setSearch('')
-              setDuration('any')
+        <Select
+          label="Fee"
+          value={fee}
+          disabled={!discovering || demo}
+          onChange={(event) => {
+            setFee(event.target.value as DiscoveryFilters['fee'])
+            reset()
+          }}
+        >
+          <option value="all">All free-reported</option>
+          <option value="unconditional">Unconditionally free</option>
+          <option value="conditional">Conditionally free</option>
+        </Select>
+        <Select
+          label="Verification"
+          value={verification}
+          disabled={demo}
+          onChange={(event) => {
+            setVerification(event.target.value)
+            reset()
+          }}
+        >
+          <option value="source">Source-reported</option>
+          <option value="pending_review">Under review</option>
+          <option value="verified">Verified</option>
+          <option value="published">Published</option>
+        </Select>
+        <Select
+          label="Source type"
+          value={source}
+          disabled={!discovering || demo}
+          onChange={(event) => {
+            setSource(event.target.value as DiscoveryFilters['source'])
+            reset()
+          }}
+        >
+          <option value="all">All OSM parking</option>
+          <option value="osm_dedicated">Parking facilities</option>
+          <option value="osm_roadside">Roadside parking</option>
+        </Select>
+        {verification === 'pending_review' && (
+          <Select
+            label="Review status"
+            value={reviewStatus}
+            onChange={(event) => {
+              setReviewStatus(event.target.value)
               reset()
             }}
           >
-            Clear filters
-          </button>
+            <option value="pending_review">Pending review</option>
+            <option value="needs_more_evidence">Needs evidence</option>
+            <option value="recheck_required">Needs rechecking</option>
+            <option value="rejected">Rejected history</option>
+          </Select>
         )}
+        <Select
+          label="Geographic scope"
+          value={geography ? 'map' : 'all'}
+          disabled={demo}
+          onChange={(event) => {
+            setGeography(event.target.value === 'map')
+            reset()
+          }}
+        >
+          <option value="map">Current map area</option>
+          <option value="all">All stored coverage (includes missing geometry)</option>
+        </Select>
       </FilterBar>
-      <details className="parking-advanced">
-        <summary>Advanced filters</summary>
-        <FilterBar>
-          {tab === 'Free parking candidates' && (
-            <Select
-              label="Browse candidates"
-              value={browse}
-              onChange={(event) => {
-                setBrowse(event.target.value)
-                setSearch('')
-                reset()
-              }}
-            >
-              <option value="free_candidate">All free candidates</option>
-              <option value="shortlist">Saved shortlist (up to 10)</option>
-              <option value="needs_review">Unknown records - investigate</option>
-            </Select>
-          )}
-          {!shortlistView && (
-            <>
-              <Select
-                label="Filter by source"
-                value={source}
-                onChange={(event) => {
-                  setSource(event.target.value)
-                  reset()
-                }}
-              >
-                <option value="all">All sources</option>
-                <option>OpenStreetMap</option>
-                <option>City of Helsinki</option>
-              </Select>
-              {!demo && tab === 'Free parking candidates' && (
-                <Select
-                  label="Candidate kind"
-                  value={kind}
-                  onChange={(event) => {
-                    setKind(event.target.value)
-                    reset()
-                  }}
-                >
-                  <option value="all">All source types</option>
-                  <option value="osm_dedicated">Parking facilities</option>
-                  <option value="osm_roadside">Roadside parking</option>
-                  <option value="city">City parking</option>
-                </Select>
-              )}
-              {!demo && (
-                <Select
-                  label="Geographic scope"
-                  value={area}
-                  onChange={(event) => {
-                    setArea(event.target.value)
-                    reset()
-                  }}
-                >
-                  <option value="all">All stored coverage</option>
-                  <option value="radius">5 km of Helsinki centre</option>
-                </Select>
-              )}
-            </>
-          )}
-        </FilterBar>
-        <p className="table-context">
-          Unknown imports are kept separate from free parking. Duration filters apply to loaded
-          locations only.
-        </p>
-      </details>
       <p className="table-context">
         {demo
-          ? 'Demo data - live review actions are disabled.'
-          : browse === 'needs_review'
-            ? 'Unknown imported records. These locations have not been classified as free.'
-            : shortlistView
-              ? 'Your saved candidates. Search and duration filters apply to this shortlist.'
-              : 'Current page only. Duration filters apply to loaded locations.'}
+          ? 'Synthetic examples; live reads and review actions are paused.'
+          : !discovering
+            ? 'Showing the server review list. Access, fee, duration and source-type filters apply only to Source-reported discovery and are disabled here.'
+            : minutes
+              ? 'Exact normalized baseline maximum stay. Conditional-only limits without a reliable baseline are excluded.'
+              : 'Known duration includes conditional rules. Unknown duration is never treated as unlimited.'}
       </p>
-      {shortlistView && shortlist.warning && (
-        <p role="alert" className="page-note">
-          {shortlist.warning}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="shortlist-notice">
-          {notice}
-        </p>
-      )}
-      {shortlistView && shortlist.rows.some((row) => !isFreeCandidate(row)) && (
-        <p role="alert">
-          Some saved locations no longer qualify as free candidates and are hidden from this view.
-        </p>
-      )}
-      {enriched.isError && !demo && (
-        <p role="status">
-          Some source details could not be loaded. Available geometry coordinates are shown; missing
-          addresses and durations stay unknown.
-        </p>
-      )}
-      <div className={view === 'split' ? 'parking-split' : ''}>
-        <div className="table-panel candidate-table">
-          <DataTable
-            caption={`${browse === 'needs_review' ? 'Unknown imported' : tab} parking locations${demo ? ' — demo data' : ''}`}
-            headings={['Location', 'Duration', 'Status', 'Actions']}
-          >
-            {rows.map((row) => {
-              const d =
-                row.duration ||
-                durationInfo({
-                  restrictions: { maxStayMinutes: row.maxStay, parkingDiscRequired: row.disc },
-                })
-              return (
-                <tr
-                  key={row.id}
-                  data-candidate-key={row.id}
-                  className={selectedKey === row.id ? 'row-selected' : ''}
-                >
-                  <td>
-                    <button className="row-link" onClick={() => open(row)}>
-                      {row.name}
-                    </button>
-                    {row.location?.approximate && <small>Approximate area</small>}
-                    <small>{row.source}</small>
-                    {!row.geometry && <small>Geometry unavailable</small>}
-                  </td>
-                  <td>
-                    <strong>{d.label}</strong>
-                    <small>
-                      {d.provenance === 'review' ? 'Human review finding' : 'Source reported'}
-                    </small>
-                    {d.disc === true && (
-                      <small className="restriction-note">Parking disc required</small>
-                    )}
-                    {d.conditional && (
-                      <small className="restriction-note">Time or vehicle conditions apply</small>
-                    )}
-                  </td>
-                  <td>
-                    <Badge
-                      tone={
-                        row.verification === 'Published'
-                          ? 'success'
-                          : row.verification === 'Rejected'
-                            ? 'error'
-                            : 'neutral'
-                      }
-                    >
-                      {row.candidate?.kind === 'review' || row.reviewId
-                        ? row.verification
-                        : eligibilityLabel(row.eligibility)}
-                    </Badge>
-                    {row.eligibility === 'free_candidate' && !row.reviewId && (
-                      <small>Unverified</small>
-                    )}
-                  </td>
-                  <td>
-                    <div className="row-actions">
-                      <button className="text-link" onClick={() => open(row)}>
-                        {row.candidate?.kind === 'review'
-                          ? 'Open review'
-                          : admin
-                            ? row.reviewId
-                              ? 'Resume review'
-                              : 'Review & publish'
-                            : 'Inspect'}
-                      </button>
-                      {shortlistView && admin && (
-                        <button
-                          className="text-link"
-                          aria-label={`Remove ${row.name} from shortlist`}
-                          onClick={() => remove(row.id)}
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </DataTable>
-          {!rows.length &&
-            (active.isLoading || (!demo && enriched.isLoading) ? (
-              <LoadingState label="Loading candidate geometry and source details…" />
-            ) : !demo && active.isError ? (
-              <ErrorState message={active.error.message} onRetry={() => void active.refetch()} />
-            ) : (
-              <EmptyState
-                title={
-                  search || duration !== 'any'
-                    ? 'No candidates match these filters'
-                    : shortlistView
-                      ? 'No suitable free candidates in this working set'
-                      : 'No records match these filters'
-                }
-              >
-                {shortlistView
-                  ? 'Replenish explicitly to look for suitable real candidates. Removed or unavailable items are never invented or automatically replaced.'
-                  : 'Change the filters or continue to another server page. Missing information does not establish parking permission.'}
-              </EmptyState>
-            ))}
-          {!demo && active.isError && rows.length > 0 && (
-            <ErrorState message={active.error.message} onRetry={() => void active.refetch()} />
-          )}
-          {shortlistView ? (
-            <footer className="pagination">
-              <span>{rows.length} saved candidates shown</span>
-              <span>Removal does not reject or delete a source.</span>
-            </footer>
-          ) : (
-            <footer className="pagination">
-              <span>
-                {active.isSuccess
-                  ? `${formatNumber(total)} matching ${tab === 'Free parking candidates' && browse !== 'needs_review' ? 'free candidates' : 'records'} \u00b7 ${rows.length} shown on this page`
-                  : 'Total unavailable'}
-                {duration !== 'any' ? ` · ${rows.length} match duration on this page` : ''}
-              </span>
-              <div>
-                <button
-                  className="icon-button"
-                  aria-label="Previous page"
-                  disabled={page === 0}
-                  onClick={() => {
-                    setPageStart((page - 1) * pageSize)
-                    setSelectedKey(undefined)
-                  }}
-                >
-                  <ChevronLeft size={18} />
-                </button>
-                <span>
-                  Page {page + 1}
-                  {active.isSuccess ? ` of ${Math.max(1, Math.ceil(total / pageSize))}` : ''}
-                </span>
-                <button
-                  className="icon-button"
-                  aria-label="Next page"
-                  disabled={
-                    (page + 1) * pageSize >= total ||
-                    (page + 1) * pageSize > 10000 ||
-                    query.isFetching
-                  }
-                  onClick={() => {
-                    setPageStart((page + 1) * pageSize)
-                    setSelectedKey(undefined)
-                  }}
-                >
-                  <ChevronRight size={18} />
-                </button>
-              </div>
-            </footer>
-          )}
-        </div>
-        {view === 'split' && (
-          <div className="parking-map-panel">
-            <MapView
-              records={rows}
-              selectedId={selectedKey}
-              onSelect={(id) => {
-                const record = rows.find((row) => row.id === id)
-                if (record) open(record)
-              }}
-              message={
-                demo
-                  ? 'Fixture coordinates are intentionally omitted'
-                  : shortlistView
-                    ? 'Free parking candidates · unverified'
-                    : browse === 'needs_review'
-                      ? 'Unknown imported locations · not classified free'
-                      : tab === 'Published'
-                        ? 'Published review inventory · current page only'
-                        : tab === 'Free parking candidates'
-                          ? 'Free parking candidates · current page only · unverified'
-                          : 'Parking reviews · current page'
-              }
-            />
-            <p className="table-context">
-              Amber: unverified claims · Blue: under review · Teal: verified · Green: published ·
-              Red: rejected. Dashed lines show original road centerlines.
-              {rows.some((row) => !row.geometry) && ' Some locations have no map geometry.'}
-            </p>
-          </div>
-        )}
-      </div>
-      {drawer && (
-        <CandidateDrawer
-          key={drawer.id}
-          record={drawer}
-          onClose={() => setDrawer(null)}
-          onReviewCreated={(reviewId) => shortlist.rememberReview(drawer.id, reviewId)}
-          onRejected={() => {
-            if (shortlist.state.selected.some((ref) => candidateKey(ref) === drawer.id))
-              remove(drawer.id)
-          }}
+      {demo && (
+        <input
+          className="discovery-search"
+          aria-label="Search candidates"
+          placeholder="Search demo examples"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
         />
       )}
+      <section className="discovery-map" aria-label="Parking map and legend">
+        <MapView
+          records={rows}
+          selectedId={selectedId}
+          onSelect={(id) => {
+            const row = rows.find((record) => record.id === id)
+            if (row) select(row)
+          }}
+          initialBounds={HELSINKI_BOUNDS}
+          onBoundsChange={!demo ? viewport : undefined}
+          message={
+            demo
+              ? 'Demo coordinates are intentionally omitted'
+              : discovering
+                ? 'Source-reported parking'
+                : 'Human parking reviews'
+          }
+        />
+        {discovering && (
+          <p className="discovery-legend">
+            <span className="legend-public">Public free reported</span>
+            <span className="legend-conditional">Customers / conditional</span>
+            <span className="legend-unknown">Private / restricted / unknown</span>
+            <span className="legend-conflict">Fee conflict / unclear</span>
+            <span>Verification is shown separately in badges.</span>
+          </p>
+        )}
+      </section>
+      <div role="status" className="discovery-results">
+        {demo
+          ? rows.length + ' synthetic examples'
+          : query.isLoading
+            ? 'Loading parking in this area...'
+            : total === undefined
+              ? 'Results unavailable'
+              : rows.length +
+                ' loaded of ' +
+                formatNumber(total) +
+                ' matching ' +
+                (discovering ? 'source representations' : 'reviews') +
+                (geography ? ' in this map area' : ' across stored coverage') +
+                (total > rows.length ? '. More results are available on other pages.' : '.')}
+      </div>
+      {!demo && query.isError && (
+        <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />
+      )}
+      {!demo && (query.isLoading || (!discovering && enriched.isLoading)) && <LoadingState />}
+      {!demo && enriched.isError && !discovering && (
+        <p role="alert">Some review details could not be loaded.</p>
+      )}
+      <div className="table-panel discovery-table">
+        <DataTable
+          caption={
+            demo
+              ? 'Synthetic parking examples'
+              : discovering
+                ? 'Source-reported parking locations'
+                : 'Parking reviews'
+          }
+          headings={['Location', 'Free-parking information', 'Maximum stay', 'Verification']}
+        >
+          {rows.map((row) => (
+            <tr
+              key={row.id}
+              data-candidate-key={row.id}
+              className={selectedId === row.id ? 'row-selected' : ''}
+            >
+              <td>
+                <button className="row-link" onClick={() => select(row)}>
+                  {row.name}
+                </button>
+                <small>
+                  {row.source}
+                  {row.side ? ' / ' + row.side + ' road side' : ''}
+                </small>
+                {!row.geometry && <small>Geometry unavailable</small>}
+              </td>
+              <td>
+                {row.discovery ? (
+                  <>
+                    <strong
+                      className={row.discovery.feeCategory === 'ambiguous' ? 'conflict' : undefined}
+                    >
+                      {feeLabels[row.discovery.feeCategory]}
+                    </strong>
+                    <small>{accessLabels[row.discovery.access]}</small>
+                  </>
+                ) : (
+                  <>
+                    <strong>{row.fee || 'Fee unknown'}</strong>
+                    <small>{row.access || 'Access unknown'}</small>
+                  </>
+                )}
+              </td>
+              <td>
+                <strong>
+                  {row.duration?.label || (row.maxStay ? row.maxStay + ' min' : 'Unknown')}
+                </strong>
+                {row.disc === true && <small>Parking disc required</small>}
+                {row.duration?.conditional && <small>Conditions apply</small>}
+              </td>
+              <td>
+                <Badge
+                  tone={
+                    row.verification === 'Verified review linked' || row.verification === 'Verified'
+                      ? 'success'
+                      : 'neutral'
+                  }
+                >
+                  {row.verification}
+                </Badge>
+              </td>
+            </tr>
+          ))}
+        </DataTable>
+        {!rows.length && (demo || query.isSuccess) && (
+          <EmptyState title="No parking matches these filters">
+            Try another map area or change the filters. Records without geometry are available under
+            All stored coverage.
+          </EmptyState>
+        )}
+        {!demo && query.isSuccess && (
+          <Pager
+            offset={offset}
+            total={total || 0}
+            limit={PAGE_SIZE}
+            busy={query.isFetching}
+            onChange={(next) => {
+              setOffset(next)
+              setSelectedId(undefined)
+              setSelected(null)
+            }}
+          />
+        )}
+      </div>
+      {!demo && total !== undefined && total > 10000 && (
+        <p className="table-context">
+          The API limits paging to offset 10,000. Narrow the map area or filters to inspect further
+          records.
+        </p>
+      )}
+      {selected &&
+        (selected.discovery ? (
+          <DiscoveryDrawer key={selected.id} record={selected} onClose={() => setSelected(null)} />
+        ) : (
+          <CandidateDrawer key={selected.id} record={selected} onClose={() => setSelected(null)} />
+        ))}
     </>
   )
 }
