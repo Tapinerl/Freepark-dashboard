@@ -281,26 +281,45 @@ export function DataTable({
     </div>
   )
 }
-export function ActivityList({
-  items,
-  empty,
+export function JsonFacts({ value }: { value: unknown }) {
+  return <pre>{JSON.stringify(value, null, 2)}</pre>
+}
+export function Pager({
+  offset,
+  total,
+  onChange,
+  limit = 25,
+  busy = false,
 }: {
-  items: { title: string; description: string; time: string }[]
-  empty: string
+  offset: number
+  total: number
+  onChange: (offset: number) => void
+  limit?: number
+  busy?: boolean
 }) {
-  return items.length ? (
-    <ol className="activity-list">
-      {items.map((item, index) => (
-        <li key={index}>
-          <h3>{item.title}</h3>
-          <p>{item.description}</p>
-          <span>{item.time}</span>
-        </li>
-      ))}
-    </ol>
-  ) : (
-    <EmptyState title={empty} small>
-      Verification history will appear when a protected activity API is connected.
-    </EmptyState>
+  return (
+    <footer className="pagination">
+      <span>
+        {total ? `${offset + 1}–${Math.min(offset + limit, total)} of ${total}` : 'No records'}
+      </span>
+      <div>
+        <button
+          className="button"
+          aria-label="Previous page"
+          disabled={offset === 0 || busy}
+          onClick={() => onChange(Math.max(0, offset - limit))}
+        >
+          Previous
+        </button>
+        <button
+          className="button"
+          aria-label="Next page"
+          disabled={offset + limit >= total || offset + limit > 10000 || busy}
+          onClick={() => onChange(offset + limit)}
+        >
+          Next
+        </button>
+      </div>
+    </footer>
   )
 }

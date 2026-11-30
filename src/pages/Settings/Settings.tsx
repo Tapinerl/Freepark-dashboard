@@ -1,9 +1,13 @@
 import { useState } from 'react'
 import { LockKeyhole, ShieldCheck } from 'lucide-react'
+import { useAuth } from '../../auth/AuthProvider'
+import { useDashboard } from '../../hooks/useAdmin'
 import { useWorkspace } from '../../app/Workspace'
 import { Badge, ConfirmationDialog, PageHeader } from '../../components/ui'
 export default function Settings() {
   const { mode, setMode, compact, setCompact } = useWorkspace()
+  const auth = useAuth()
+  const backend = useDashboard()
   const [confirm, setConfirm] = useState(false)
   return (
     <>
@@ -61,10 +65,10 @@ export default function Settings() {
                   onChange={() => setMode('live')}
                 />
                 <span>
-                  <strong>Live public data</strong>
+                  <strong>Live authenticated data</strong>
                   <small>
-                    Published parking search and API liveness. Unsupported admin data stays
-                    unavailable.
+                    Backend candidate inspection, reviews, source inventory and publication
+                    workflows.
                   </small>
                 </span>
               </label>
@@ -94,7 +98,7 @@ export default function Settings() {
           <header>
             <h2>Parking verification</h2>
             <p>Current backend publication safeguards.</p>
-            <Badge>Read-only policy</Badge>
+            <Badge>Backend-enforced policy</Badge>
           </header>
           <div className="policy-panel">
             <ShieldCheck size={22} />
@@ -113,39 +117,70 @@ export default function Settings() {
         </section>
         <section className="settings-section">
           <header>
-            <h2>User management</h2>
-            <p>Accounts and permissions are planned.</p>
+            <h2>Account and permissions</h2>
+            <p>Backend membership is authoritative.</p>
           </header>
-          <div>
-            <div className="role-list">
-              {['Super admin', 'Parking reviewer', 'Community moderator', 'Read-only analyst'].map(
-                (role) => (
-                  <div key={role}>
-                    <span>{role}</span>
-                    <Badge>Proposed role</Badge>
-                  </div>
-                ),
-              )}
+          <div className="role-list">
+            <div>
+              <span>Account</span>
+              <span>{auth.email || 'Authenticated account'}</span>
             </div>
-            <p className="settings-hint">
-              These are proposed roles, not existing backend entitlements.
-            </p>
+            <div>
+              <span>Membership role</span>
+              <Badge>{auth.member?.role}</Badge>
+            </div>
+            <div>
+              <span>Permissions</span>
+              <p>
+                {auth.member?.role === 'admin'
+                  ? 'Inspect, create reviews, attach evidence, decide, approve, publish, unpublish and retire.'
+                  : 'Inspect all supported admin data. Mutations are unavailable.'}
+              </p>
+            </div>
           </div>
         </section>
         <section className="settings-section">
           <header>
             <h2>Authentication</h2>
-            <p>Protected sessions will arrive in Phase 5.3B.</p>
+            <p>Supabase identity and protected Fastify access.</p>
           </header>
           <div className="policy-panel">
             <LockKeyhole size={21} />
             <div>
-              <h3>Authentication is not configured</h3>
-              <p>
-                Supabase Auth and protected admin sessions are planned. Account operations and Log
-                out remain unavailable until session handling is implemented.
+              <h3>Authenticated account</h3>
+              <dl className="facts">
+                <div>
+                  <dt>Supabase project connection</dt>
+                  <dd>Valid session restored / signed in</dd>
+                </div>
+                <div>
+                  <dt>Backend membership</dt>
+                  <dd>{auth.status === 'ready' ? 'Authorized by /me' : 'Checking'}</dd>
+                </div>
+                <div>
+                  <dt>Backend API connection</dt>
+                  <dd>
+                    {mode === 'demo'
+                      ? 'Live inventory checks paused in demo'
+                      : backend.isSuccess
+                        ? 'Connected'
+                        : backend.isError
+                          ? 'Unavailable'
+                          : 'Checking…'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Identity issuer</dt>
+                  <dd>{auth.member?.issuer}</dd>
+                </div>
+              </dl>
+              <button className="button" onClick={auth.recheck}>
+                Recheck membership
+              </button>
+              <p className="muted">
+                Sign out using the sidebar. Protected caches are cleared; interface preferences
+                remain local.
               </p>
-              <Badge>Not configured</Badge>
             </div>
           </div>
         </section>

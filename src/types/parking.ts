@@ -1,5 +1,8 @@
 import { z } from 'zod'
 import type { Geometry } from 'geojson'
+import type { Candidate, CandidateInspection } from '../api/admin'
+import { durationInfo, locationInfo, object, verificationStage } from '../utils/parkingPresentation'
+import type { DurationInfo, LocationInfo } from '../utils/parkingPresentation'
 
 const position = z
   .array(z.number().finite())
@@ -70,6 +73,10 @@ export const searchResponseSchema = z.object({
 export type PublicSpot = z.infer<typeof publicSpotSchema>
 export type ParkingTab = 'Candidates' | 'Under review' | 'Published' | 'Rejected'
 export type ParkingRecord = {
+  location?: LocationInfo
+  duration?: DurationInfo
+  reviewId?: string
+  candidate?: Candidate
   id: string
   name: string
   source: string
@@ -90,6 +97,102 @@ export type ParkingRecord = {
   qualityFlags: string[] | null
   attribution: string | null
   synthetic: boolean
+}
+export const candidateKey = (candidate: Pick<Candidate, 'kind' | 'id'>) =>
+  `${candidate.kind}:${candidate.id}`
+export function toCandidateRecord(
+  candidate: Candidate,
+  detail?: CandidateInspection,
+): ParkingRecord {
+  const source = detail && 'evidence' in detail ? detail.evidence : undefined
+  const snapshot = detail && 'review' in detail ? detail.currentSources[0]?.snapshot : undefined
+  const raw = source?.raw_data || object(snapshot).rawData
+  const classification =
+    source?.roadside_classification ||
+    source?.dedicated_classification ||
+    object(object(source?.raw_data.city).classification)
+  const reviewSource = snapshot
+    ? object(
+        snapshot.observation ||
+          snapshot.classification ||
+          object(object(snapshot.rawData).city).classification,
+      )
+    : null
+  const e =
+    source && Object.keys(classification).length
+      ? classification
+      : reviewSource && Object.keys(reviewSource).length
+        ? reviewSource
+        : candidate.evidence
+  const side = source?.side || (typeof e?.side === 'string' ? e.side : null)
+  const location = locationInfo(raw, candidate.geometry as Geometry | null, candidate.kind)
+  const humanEvidence = detail && 'review' in detail ? detail.review.evidence : null
+  const duration = durationInfo(
+    humanEvidence || e,
+    humanEvidence ? undefined : raw,
+    side,
+    humanEvidence ? 'review' : 'source',
+  )
+  return {
+    candidate,
+    id: candidateKey(candidate),
+    name: location.label,
+    location,
+    duration,
+    source:
+      candidate.source_type === 'osm'
+        ? 'OpenStreetMap'
+        : candidate.source_type === 'helsinki_api'
+          ? 'City of Helsinki'
+          : candidate.source_type,
+    externalId: candidate.source_record_id,
+    category: {
+      osm_dedicated: 'Parking facility',
+      osm_roadside: 'Roadside side',
+      city: 'City parking-place feature',
+      review: 'Human review',
+    }[candidate.kind],
+    fee:
+      typeof object(object(humanEvidence).fee).value === 'string'
+        ? String(object(object(humanEvidence).fee).value)
+        : typeof e?.fee === 'string'
+          ? e.fee
+          : null,
+    access:
+      typeof object(object(humanEvidence).access).value === 'string'
+        ? String(object(object(humanEvidence).access).value)
+        : typeof e?.access === 'string'
+          ? e.access
+          : null,
+    eligibility: candidate.eligibility,
+    verification: verificationStage(
+      candidate.kind,
+      candidate.eligibility,
+      candidate.publication_status,
+    ),
+    tab:
+      candidate.publication_status === 'published'
+        ? 'Published'
+        : candidate.eligibility === 'rejected'
+          ? 'Rejected'
+          : candidate.kind === 'review'
+            ? 'Under review'
+            : 'Candidates',
+    lastUpdated: null,
+    lastVerified: typeof e?.lastVerifiedAt === 'string' ? e.lastVerifiedAt : null,
+    geometry: candidate.geometry as Geometry | null,
+    side,
+    maxStay: duration.minutes,
+    disc: duration.disc,
+    conditions: object(e?.restrictions),
+    qualityFlags: Array.isArray(e?.qualityFlags)
+      ? e.qualityFlags.map((flag) =>
+          typeof flag === 'string' ? flag : String(object(flag).code || 'Unknown flag'),
+        )
+      : null,
+    attribution: source?.attribution || null,
+    synthetic: false,
+  }
 }
 export function toParkingRecord(spot: PublicSpot): ParkingRecord {
   return {

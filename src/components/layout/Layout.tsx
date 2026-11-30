@@ -4,7 +4,6 @@ import {
   Database,
   LayoutDashboard,
   ListChecks,
-  LogOut,
   Menu,
   PanelLeftClose,
   ParkingSquare,
@@ -14,6 +13,8 @@ import {
 import { NavLink, Outlet, Link, useLocation } from 'react-router-dom'
 import { useWorkspace } from '../../app/Workspace'
 import { Badge, DetailDrawer } from '../ui'
+import { useAuth } from '../../auth/AuthProvider'
+import { SignOut } from '../../auth/AuthRoutes'
 const navigation = [
   { to: '/overview', label: 'Overview', icon: LayoutDashboard },
   { to: '/moderation', label: 'Moderation', icon: ListChecks },
@@ -23,6 +24,7 @@ const navigation = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 function Sidebar({ close }: { close?: () => void }) {
+  const { member } = useAuth()
   return (
     <>
       <Link
@@ -56,13 +58,10 @@ function Sidebar({ close }: { close?: () => void }) {
       </nav>
       <div className="sidebar-bottom">
         <span className="local-workspace">
-          <span /> Read-only workspace
+          <span /> {member?.role === 'admin' ? 'Administrator' : 'Read only'}
         </span>
-        <button className="logout" disabled aria-describedby="logout-help">
-          <LogOut size={18} aria-hidden="true" />
-          Log out
-        </button>
-        <p id="logout-help">Authentication is not configured.</p>
+        <SignOut />
+        <p>Backend membership: {member?.role}</p>
       </div>
     </>
   )
@@ -108,7 +107,7 @@ export default function Layout() {
       >
         <div className={`workspace-status ${mode === 'demo' ? 'is-demo' : ''}`}>
           <Badge tone={mode === 'demo' ? 'warning' : 'neutral'}>
-            {mode === 'demo' ? 'Demo data' : 'Public data · read-only'}
+            {mode === 'demo' ? 'Demo data' : 'Authenticated backend data'}
           </Badge>
           {mode === 'demo' ? (
             <>
