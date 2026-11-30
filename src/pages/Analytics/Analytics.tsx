@@ -1,103 +1,203 @@
-import { Link } from 'react-router-dom'
-import { BarChart3, Database, Search } from 'lucide-react'
-import { Badge, DataTable, EmptyState, PageHeader, SectionHeader } from '../../components/ui'
-const reports = [
-  ['Coverage by source', 'OSM records / City features', 'Imported geometries and source extent'],
-  [
-    'Dedicated vs roadside',
-    'Dedicated records / side observations',
-    'Separate counts; different units',
-  ],
-  [
-    'Classification distribution',
-    'Classified source records',
-    'Eligible, conditional and unresolved cases',
-  ],
-  ['Fee & access completeness', 'Source records', 'Explicit values and missing information'],
-  ['Geometry quality', 'Geometries per source', 'Invalid, absent or unsupported geometries'],
-  [
-    'Source comparison',
-    'Matched source pairs',
-    'Potential duplicates and conflicting restrictions',
-  ],
-]
+import { useState } from 'react'
+import { Search } from 'lucide-react'
+import ParkingAnalytics from './ParkingAnalytics'
+import {
+  Badge,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  JsonFacts,
+  PageHeader,
+  Pager,
+  SectionHeader,
+} from '../../components/ui'
+import { useAuth } from '../../auth/AuthProvider'
+import { useWorkspace } from '../../app/Workspace'
+import { useAdminQuery } from '../../hooks/useAdmin'
+function Diagnostics() {
+  const { api } = useAuth()
+  const { mode } = useWorkspace()
+  const [errorOffset, setErrorOffset] = useState(0)
+  const [pairOffset, setPairOffset] = useState(0)
+  const [distance, setDistance] = useState(15)
+  const errors = useAdminQuery(['geometry-errors', errorOffset], (signal) =>
+    api.geometryErrors(errorOffset, signal),
+  )
+  const comparisons = useAdminQuery(['comparisons', pairOffset, distance], (signal) =>
+    api.comparisons(pairOffset, distance, signal),
+  )
+  return (
+    <>
+      {mode === 'demo' ? (
+        <EmptyState title="Live quality reports paused in demo mode">
+          No measurements or comparison results are fabricated.
+        </EmptyState>
+      ) : (
+        <div className="analytics-grid">
+          <section className="outline-panel">
+            <SectionHeader title="Geometry quality" />
+            <p className="muted">
+              Unit: source records with missing, invalid, empty or import-error geometry.
+            </p>
+            {errors.isLoading && <LoadingState />}
+            {errors.isError && (
+              <ErrorState message={errors.error.message} onRetry={() => void errors.refetch()} />
+            )}
+            {errors.data && (
+              <>
+                <DataTable
+                  caption="Geometry issues"
+                  headings={['Source record', 'Source', 'Geometry state / code']}
+                >
+                  {errors.data.data.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        {row.externalElementType}/{row.externalId}
+                        <small>{row.id}</small>
+                      </td>
+                      <td>{row.sourceId}</td>
+                      <td>
+                        {row.geometryState}
+                        <small>{row.errorCode || 'Not provided'}</small>
+                      </td>
+                    </tr>
+                  ))}
+                </DataTable>
+                {!errors.data.data.length && (
+                  <EmptyState title="No geometry issues returned" small />
+                )}
+                <Pager
+                  offset={errorOffset}
+                  total={errors.data.pagination.total}
+                  onChange={setErrorOffset}
+                  busy={errors.isFetching}
+                />
+              </>
+            )}
+          </section>
+          <section className="outline-panel">
+            <SectionHeader title="Source comparisons" />
+            <label>
+              Comparison radius (metres)
+              <select
+                value={distance}
+                onChange={(event) => {
+                  setDistance(Number(event.target.value))
+                  setPairOffset(0)
+                }}
+              >
+                {[5, 15, 30, 50].map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+            {comparisons.isLoading && <LoadingState />}
+            {comparisons.isError && (
+              <ErrorState
+                message={comparisons.error.message}
+                onRetry={() => void comparisons.refetch()}
+              />
+            )}
+            {comparisons.data && (
+              <>
+                <p>
+                  {comparisons.data.coverage.validCityParkingFeatures} valid City parking-place
+                  features · {comparisons.data.coverage.scope}
+                </p>
+                <details>
+                  <summary>Page outcome counts, coverage and limitations</summary>
+                  <JsonFacts
+                    value={{
+                      countsInPage: comparisons.data.countsInPage,
+                      unmatchedWithinRadius: comparisons.data.unmatchedWithinRadius,
+                      limitations: comparisons.data.limitations,
+                    }}
+                  />
+                </details>
+                {comparisons.data.pairs.map((pair, index) => (
+                  <details
+                    key={`${pair.cityRecordId}:${pair.osmRecordId}:${pair.observationId}:${index}`}
+                  >
+                    <summary>
+                      {pair.distanceMeters.toFixed(1)} m · {pair.outcomes.join(', ')} · identity
+                      unconfirmed
+                    </summary>
+                    <JsonFacts value={pair} />
+                  </details>
+                ))}
+                {!comparisons.data.pairs.length && (
+                  <EmptyState title="No source comparisons returned" small />
+                )}
+                <div className="pagination">
+                  <span>
+                    Offset {pairOffset} · {comparisons.data.pairs.length} pairs in this page
+                  </span>
+                  <div>
+                    <button
+                      className="button"
+                      disabled={pairOffset === 0 || comparisons.isFetching}
+                      onClick={() => setPairOffset(Math.max(0, pairOffset - 25))}
+                    >
+                      Previous comparisons
+                    </button>
+                    <button
+                      className="button"
+                      disabled={
+                        !comparisons.data.hasMore ||
+                        comparisons.data.nextOffset === null ||
+                        comparisons.data.nextOffset > 10000 ||
+                        comparisons.isFetching
+                      }
+                      onClick={() => setPairOffset(comparisons.data!.nextOffset!)}
+                    >
+                      Next comparisons
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+    </>
+  )
+}
+
 export default function Analytics() {
+  const { mode } = useWorkspace()
+  const [diagnostics, setDiagnostics] = useState(false)
   return (
     <>
       <PageHeader
         title="Analytics"
-        description="Understand source quality before drawing conclusions about parking coverage."
+        description="Understand what the imported data says, what needs checking and what people can actually use."
       >
-        <Badge>Data quality first</Badge>
+        <Badge>Source claims and human reviews stay separate</Badge>
       </PageHeader>
-      <div className="analytics-intro">
-        <Database size={21} />
-        <div>
-          <h2>Reporting is not connected yet</h2>
-          <p>
-            These reports require a protected reporting API. Imported source records, roadside
-            observations, City features and verified locations will be counted separately.
-          </p>
-        </div>
-        <Link className="text-link" to="/data-sources">
-          Inspect sources
-        </Link>
-      </div>
-      <section className="section-block">
-        <SectionHeader title="Source quality reports">
-          <Badge>Read-only · planned integration</Badge>
+      {mode === 'demo' ? (
+        <EmptyState title="Live quality reports paused in demo mode">
+          No measurements or comparison results are fabricated.
+        </EmptyState>
+      ) : (
+        <ParkingAnalytics />
+      )}
+      <details
+        className="section-block diagnostics-panel"
+        onToggle={(event) => setDiagnostics(event.currentTarget.open)}
+      >
+        <summary>Inspect technical geometry errors and source comparisons</summary>
+        {diagnostics && <Diagnostics />}
+      </details>
+      <section className="outline-panel section-block">
+        <SectionHeader title="Search demand and community activity" icon={<Search size={19} />}>
+          <Badge>Unavailable</Badge>
         </SectionHeader>
-        <DataTable
-          caption="Available data quality report categories"
-          headings={['Report', 'Unit of analysis', 'What it will show', 'Availability']}
-        >
-          {reports.map(([title, unit, description]) => (
-            <tr key={title}>
-              <td>
-                <strong>{title}</strong>
-              </td>
-              <td>{unit}</td>
-              <td className="muted">{description}</td>
-              <td>
-                <Badge>Not available</Badge>
-              </td>
-            </tr>
-          ))}
-        </DataTable>
+        <p className="report-explanation">
+          Search events are not collected. Search-demand charts, community submissions and automated
+          moderation remain future features.
+        </p>
       </section>
-      <div className="analytics-grid">
-        <section className="outline-panel">
-          <SectionHeader title="Import history" icon={<BarChart3 size={19} />} />
-          <EmptyState title="No import report connected" small>
-            Import outcomes and synchronization trends require actual historical runs.
-          </EmptyState>
-        </section>
-        <section className="outline-panel">
-          <SectionHeader title="Search analytics" icon={<Search size={19} />}>
-            <Badge>Future feature</Badge>
-          </SectionHeader>
-          <p className="muted">
-            Search events are not collected. Behavioral charts will be available once measurement is
-            implemented.
-          </p>
-          <ul className="future-list">
-            {[
-              'Search volume & unsuccessful searches',
-              'Most searched destinations',
-              'Neighborhood demand',
-              'Coverage opportunities',
-            ].map((label) => (
-              <li key={label}>
-                <span>{label}</span>
-                <span>Not available yet</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
-      <div className="page-note">
-        No estimates, generated insights or sample charts are displayed as measurements.
-      </div>
     </>
   )
 }

@@ -21,5 +21,13 @@ export default defineConfig({
     url: baseURL,
     reuseExistingServer: false,
     timeout: 30000,
+    // Disposable browser-test identity; never load the developer's real project/session.
+    env: {
+      VITE_SUPABASE_URL: 'http://127.0.0.1:54321',
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_browser_test_only',
+      VITE_ADMIN_API_BASE_URL: 'http://127.0.0.1:3009',
+      VITE_API_BASE_URL: '/backend',
+      VITE_MAP_STYLE_URL: `${baseURL}/test-map-style.json`,
+    },
   },
 })

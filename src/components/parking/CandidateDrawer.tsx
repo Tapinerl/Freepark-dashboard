@@ -2,9 +2,30 @@ import { Badge, DetailDrawer, ErrorState, LoadingState } from '../ui'
 import { fact, formatDate } from '../../utils/format'
 import { toParkingRecord } from '../../types/parking'
 import type { ParkingRecord } from '../../types/parking'
+import LiveCandidateDrawer from './LiveCandidateDrawer'
 import { usePublishedDetail } from '../../hooks/useParking'
 
-export default function CandidateDrawer({
+export default function CandidateDrawer(props: {
+  record: ParkingRecord
+  onClose: () => void
+  startReview?: boolean
+  onReviewCreated?: (id: string) => void
+  onRejected?: () => void
+}) {
+  return props.record.candidate && !props.record.synthetic ? (
+    <LiveCandidateDrawer
+      candidate={props.record.candidate}
+      record={props.record}
+      onClose={props.onClose}
+      startReview={props.startReview}
+      onReviewCreated={props.onReviewCreated}
+      onRejected={props.onRejected}
+    />
+  ) : (
+    <LegacyCandidateDrawer {...props} />
+  )
+}
+function LegacyCandidateDrawer({
   record,
   onClose,
 }: {
@@ -127,8 +148,8 @@ export default function CandidateDrawer({
       <div className="safeguard-panel">
         <h3>Verification actions</h3>
         <p>
-          Review, rejection and publication will be available after protected admin sessions and
-          APIs are implemented in Phase 5.3B.
+          Demo fixtures cannot be verified or published. Use live mode to inspect real backend
+          records and perform evidence-based review operations.
         </p>
         <div className="flex flex-wrap gap-2">
           <button className="button" disabled>

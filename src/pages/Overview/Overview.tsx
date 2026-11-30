@@ -2,26 +2,20 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Database, ShieldCheck } from 'lucide-react'
 import { useWorkspace } from '../../app/Workspace'
-import { useHealth, usePublished } from '../../hooks/useParking'
+import { usePublished } from '../../hooks/useParking'
+import { useDashboard, useSources } from '../../hooks/useAdmin'
 import { SEARCH_AREA_LABEL } from '../../api/client'
 import { toParkingRecord } from '../../types/parking'
 import MapView from '../../components/maps/MapView'
-import {
-  ActivityList,
-  Badge,
-  EmptyState,
-  Metric,
-  PageHeader,
-  SectionHeader,
-  Select,
-} from '../../components/ui'
-import { formatNumber } from '../../utils/format'
+import ReviewActivity from '../../components/parking/ReviewActivity'
+import { Badge, EmptyState, Metric, PageHeader, SectionHeader, Select } from '../../components/ui'
+import { formatDate, formatNumber } from '../../utils/format'
 
 export default function Overview() {
   const { mode } = useWorkspace()
-  const published = usePublished(0, 1)
+  const dashboard = useDashboard()
+  const sources = useSources()
   const locations = usePublished(0, 25)
-  const health = useHealth()
   const [layer, setLayer] = useState<'coverage' | 'published'>('coverage')
   const [selected, setSelected] = useState<string>()
   const records = useMemo(() => (locations.data?.data || []).map(toParkingRecord), [locations.data])
@@ -40,17 +34,28 @@ export default function Overview() {
       <section className="metrics overview-metrics" aria-label="Overview metrics">
         <Metric
           label="Published parking spots"
-          value={mode === 'live' ? formatNumber(published.data?.pagination.total) : '—'}
+          value={mode === 'live' ? formatNumber(dashboard.data?.publishedSpots) : '—'}
           note={
             mode === 'demo'
               ? 'Live measurements paused in demo mode'
-              : published.isError
-                ? 'Public search unavailable'
-                : SEARCH_AREA_LABEL
+              : dashboard.isError
+                ? 'Admin inventory unavailable'
+                : 'Backend inventory · publication safeguards applied'
           }
         />
-        <Metric label="Pending submissions" note="Community submissions are not enabled" />
-        <Metric label="Search success rate" note="Search tracking is not available yet" />
+        <Metric
+          label="Pending reviews"
+          value={mode === 'live' ? formatNumber(dashboard.data?.pendingReviews) : '—'}
+          note="Pending, needs evidence and recheck reviews"
+        />
+        <Metric
+          label="Search success rate"
+          note={
+            dashboard.data?.capabilities.behavioralAnalytics === false
+              ? 'Unavailable · backend collects no search events'
+              : 'Search tracking is not available yet'
+          }
+        />
         <Metric label="Automated moderation" note="Automated moderation is not enabled" />
       </section>
       <section className="coverage-section">
@@ -132,9 +137,34 @@ export default function Overview() {
           <SectionHeader title="FreePark Insights" icon={<Database className="accent" size={21} />}>
             <Badge>Data quality</Badge>
           </SectionHeader>
-          <EmptyState title="No data-quality report connected" small>
-            Source completeness, geometry errors and conflicts require a protected reporting API.
-          </EmptyState>
+          {sources.data?.data.length ? (
+            <ul className="source-observations">
+              {sources.data.data.slice(0, 3).map((source) => (
+                <li key={source.id}>
+                  <strong>{source.name}</strong>
+                  <span>
+                    {formatNumber(source.geometryErrors)} geometry issues · last completed import:{' '}
+                    {formatDate(source.lastSuccessfulImportAt)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState
+              title={
+                sources.isError
+                  ? 'Source health unavailable'
+                  : mode === 'demo'
+                    ? 'Live source health paused'
+                    : 'No imported source inventory'
+              }
+              small
+            >
+              {sources.isError
+                ? sources.error.message
+                : 'Import timestamps describe historical runs; they do not guarantee current external data.'}
+            </EmptyState>
+          )}
           <div className="section-footnote">
             <ShieldCheck size={16} aria-hidden="true" />
             <span>Observations will use source evidence.</span>
@@ -144,26 +174,32 @@ export default function Overview() {
           </div>
         </section>
         <section>
-          <SectionHeader title="Moderation Activity">
-            <Link className="text-link" to="/moderation">
+          <SectionHeader title="Review activity">
+            <Link className="text-link" to="/parking-spots">
               View all
             </Link>
           </SectionHeader>
-          <ActivityList items={[]} empty="No moderation activity yet." />
+          {mode === 'live' ? (
+            <ReviewActivity />
+          ) : (
+            <EmptyState title="Live review activity paused" small>
+              Demo fixtures do not create review or publication events.
+            </EmptyState>
+          )}
         </section>
       </div>
       <footer className="source-footer">
         <span>Sources: OpenStreetMap · City of Helsinki</span>
-        <span>Last synchronization: unavailable</span>
-        <span className={`service-health ${health.isSuccess ? 'healthy' : ''}`}>
+        <span>Import history: see Data sources</span>
+        <span className={`service-health ${dashboard.isSuccess ? 'healthy' : ''}`}>
           <span />
           {mode === 'demo'
             ? 'Live health paused'
-            : health.isSuccess
-              ? 'Public API responding'
-              : health.isLoading
+            : dashboard.isSuccess
+              ? 'Admin API responding'
+              : dashboard.isLoading
                 ? 'Checking API…'
-                : 'Public API unavailable'}
+                : 'Admin API unavailable'}
         </span>
       </footer>
     </>
