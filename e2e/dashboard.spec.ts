@@ -1,5 +1,8 @@
 ﻿import { test, expect } from '@playwright/test'
 import type { Review, ReviewDetail } from '../src/api/admin'
+import { discoveryItem, discoverySummary } from '../src/test/discoveryFixture'
+import type { DiscoveryItem } from '../src/api/discovery'
+import { geometryReference } from '../src/utils/parkingPresentation'
 const userId = '10000000-0000-4000-8000-000000000001'
 const sourceId = '20000000-0000-4000-8000-000000000001'
 const member = { issuer: 'http://127.0.0.1:54321/auth/v1', subject: userId, role: 'admin' }
@@ -75,6 +78,42 @@ const candidates = Array.from({ length: 18 }, (_, index) => {
             },
   }
 })
+const discoveryRows: DiscoveryItem[] = candidates.map((row, index) => ({
+  ...discoveryItem,
+  id: row.kind === 'osm_roadside' ? row.source_record_id + ':left' : row.source_record_id,
+  sourceType: row.kind as DiscoveryItem['sourceType'],
+  sourceRecordId: row.source_record_id,
+  observationId: row.observation_id,
+  side: row.kind === 'osm_roadside' ? 'left' : null,
+  geometry: row.geometry,
+  geometryMeaning: row.kind === 'osm_roadside' ? 'approximate_road_centerline' : 'source_feature',
+  address: { ...discoveryItem.address, street: 'Testikatu ' + (index + 1), city: 'Helsinki' },
+  access:
+    index % 4 === 0
+      ? 'public'
+      : index % 4 === 1
+        ? 'customers'
+        : index % 4 === 2
+          ? 'private'
+          : 'unknown',
+  feeCategory: index === 3 ? 'ambiguous' : index % 5 === 0 ? 'conditional' : 'unconditional',
+  sourceReportedFeeStatus: index === 3 ? 'ambiguous' : index % 5 === 0 ? 'conditional' : 'free',
+  maxStayMinutes: row.evidence.restrictions.maxStayMinutes,
+  durationStatus: row.evidence.restrictions.maxStayMinutes ? 'known' : 'unknown',
+  durationRules: row.evidence.restrictions.maxStayMinutes
+    ? [
+        {
+          key: 'maxstay',
+          raw: row.evidence.restrictions.maxStayMinutes + ' min',
+          status: 'parsed',
+          minutes: row.evidence.restrictions.maxStayMinutes,
+          conditional: false,
+          schedule: null,
+        },
+      ]
+    : [],
+  parkingDiscRequired: row.evidence.restrictions.parkingDiscRequired,
+}))
 function evidenceFor(row: (typeof candidates)[number]) {
   const index = candidates.indexOf(row)
   const classification = { ...row.evidence, eligibility: row.eligibility, qualityFlags: [] }
@@ -169,7 +208,55 @@ test.beforeEach(async ({ page }) => {
         capabilities: { behavioralAnalytics: false, communitySubmissions: false },
       }
     else if (path === '/sources') data = paged([source])
-    else if (path === '/candidates') {
+    else if (path === '/free-parking' || path === '/free-parking/summary') {
+      const q = url.searchParams
+      let rows = discoveryRows.filter(
+        (row) =>
+          (!q.get('source') || q.get('source') === 'all' || row.sourceType === q.get('source')) &&
+          (!q.get('access') || q.get('access') === 'all' || row.access === q.get('access')) &&
+          (!q.get('fee') || q.get('fee') === 'all' || row.feeCategory === q.get('fee')) &&
+          (!q.get('duration') ||
+            q.get('duration') === 'any' ||
+            row.durationStatus === q.get('duration')) &&
+          (!q.has('minStayMinutes') ||
+            (row.maxStayMinutes !== null &&
+              row.maxStayMinutes >= Number(q.get('minStayMinutes')))) &&
+          (!q.has('maxStayMinutes') ||
+            (row.maxStayMinutes !== null && row.maxStayMinutes <= Number(q.get('maxStayMinutes')))),
+      )
+      if (q.has('bbox')) {
+        const [w, south, east, north] = q.get('bbox')!.split(',').map(Number)
+        rows = rows.filter((row) => {
+          const point = geometryReference(row.geometry)
+          return (
+            point && point[0] >= w && point[0] <= east && point[1] >= south && point[1] <= north
+          )
+        })
+      }
+      const offset = Number(q.get('offset') || 0),
+        limit = Number(q.get('limit') || 25)
+      data = path.endsWith('/summary')
+        ? {
+            ...discoverySummary,
+            dedicatedFacilities: {
+              ...discoverySummary.dedicatedFacilities,
+              total: rows.filter((row) => row.sourceType === 'osm_dedicated').length,
+            },
+            roadsideSides: {
+              ...discoverySummary.roadsideSides,
+              total: rows.filter((row) => row.sourceType === 'osm_roadside').length,
+            },
+            roadsideWays: {
+              ...discoverySummary.roadsideWays,
+              withMatchingSides: rows.filter((row) => row.sourceType === 'osm_roadside').length,
+            },
+          }
+        : {
+            scope: 'admin_source_reported',
+            data: rows.slice(offset, offset + limit),
+            pagination: { offset, limit, total: rows.length },
+          }
+    } else if (path === '/candidates') {
       let rows = candidates.filter(
         (row) =>
           (!url.searchParams.get('kind') || row.kind === url.searchParams.get('kind')) &&
@@ -260,7 +347,6 @@ test('authenticated overview proportions, MapLibre worker and responsive navigat
   })
   await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true })
   await navigate(page, 'Parking spots', mobile)
-  await page.getByRole('button', { name: 'Map and list view' }).click()
   await expect(page.locator('.map-frame')).toHaveAttribute('data-map-ready', 'true', {
     timeout: 20000,
   })
@@ -277,18 +363,17 @@ test('live candidate inspection, explicit creation guard and keyboard focus rest
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().includes(':3009')) posts.push(request.url())
   })
-  await page.getByText('Advanced filters', { exact: true }).click()
-  await page.getByRole('combobox', { name: 'Browse candidates' }).selectOption('free_candidate')
-  await page.getByRole('combobox', { name: 'Candidate kind' }).selectOption('osm_roadside')
+  await page.getByRole('combobox', { name: 'Geographic scope' }).selectOption('all')
+  await page.getByRole('combobox', { name: 'Source type' }).selectOption('osm_roadside')
   const row = page.getByRole('button', { name: 'Testikatu 2, Helsinki', exact: true })
   await row.click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText('Technical details', { exact: true }).click()
   await expect(dialog.getByText('Original parking tags and source payload')).toBeVisible()
   await expect(
-    dialog.getByText('Original road centerline · not exact parking geometry'),
+    dialog.getByText('Approximate road centerline; not exact parking spaces'),
   ).toBeVisible()
-  await dialog.getByRole('button', { name: 'Start review', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Review parking', exact: true }).click()
   await dialog
     .getByLabel('Review reason')
     .fill('Inspect real roadside signage before any verification decision.')
@@ -316,8 +401,8 @@ test('demo filtering and publication isolation', async ({ page }, info) => {
   await page.keyboard.press('Escape')
   await expect(row).toBeFocused()
   await page.getByRole('textbox', { name: 'Search candidates' }).fill('no such location')
-  await expect(page.getByText('No candidates match these filters')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(page.getByText('No parking matches these filters')).toBeVisible()
+  await page.getByRole('textbox', { name: 'Search candidates' }).fill('')
   expect(requests).toEqual([])
   await page.screenshot({ path: info.outputPath('parking-demo.png'), fullPage: true })
 })
@@ -373,73 +458,83 @@ test('desktop layout keeps overview proportions and every candidate reachable', 
   }
 })
 
-test('ten source geometries persist, map clicks inspect them, and shortlist removal is local', async ({
+test('discovery map, server filters and viewport requests keep source evidence separate', async ({
   page,
 }, info) => {
   const posts: string[] = []
+  const queries: URL[] = []
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().includes(':3009')) posts.push(request.url())
+    if (request.url().includes('/free-parking?')) queries.push(new URL(request.url()))
   })
-  await page.getByText('Advanced filters', { exact: true }).click()
-  await page.getByRole('combobox', { name: 'Browse candidates' }).selectOption('shortlist')
-  const rows = page.locator('tr[data-candidate-key]')
-  await expect(rows).toHaveCount(10)
-  await expect(page.locator('.map-frame')).toHaveAttribute('data-feature-count', '10')
-  await expect(page.locator('.map-frame')).toHaveAttribute('data-map-ready', 'true')
-  const keys = await rows.evaluateAll((elements) =>
-    elements.map((el) => el.getAttribute('data-candidate-key')),
-  )
-  const first = page.getByRole('button', { name: 'Testikatu 1, Helsinki', exact: true })
-  await first.click()
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(
-    page.getByRole('complementary', { name: 'Selected parking location' }),
-  ).toContainText('Testikatu 1, Helsinki')
-  await page.getByRole('button', { name: 'Close map preview' }).click()
-  const canvas = page.locator('.maplibregl-canvas')
-  await expect(canvas).toBeVisible()
-  await expect(page.locator('.map-frame')).toHaveAttribute('data-map-ready', 'true')
+  const map = page.locator('.discovery-map .map-frame')
+  await expect(map).toHaveAttribute('data-map-ready', 'true')
+  await page.screenshot({ path: info.outputPath('discovery-overview.png'), fullPage: true })
+  expect(Number(await map.getAttribute('data-feature-count'))).toBeGreaterThan(0)
+  const canvas = page.locator('.discovery-map .maplibregl-canvas')
+  await canvas.scrollIntoViewIfNeeded()
+  await expect
+    .poll(async () => {
+      const frame = await map.boundingBox(),
+        surface = await canvas.boundingBox()
+      return Math.abs((frame?.width || 0) - (surface?.width || 0))
+    })
+    .toBeLessThanOrEqual(2)
+  // A point at map center makes the real WebGL geometry-click assertion deterministic.
+  await page.route('**/api/admin/v1/free-parking?*', (route) => {
+    const u = new URL(route.request().url())
+    const [w, south, e, n] = u.searchParams.get('bbox')!.split(',').map(Number)
+    return route.fulfill({
+      headers,
+      json: {
+        scope: 'admin_source_reported',
+        data: [
+          {
+            ...discoveryRows[0],
+            geometry: { type: 'Point', coordinates: [(w + e) / 2, (south + n) / 2] },
+          },
+        ],
+        pagination: { limit: 50, offset: 0, total: 1 },
+      },
+    })
+  })
+  await page.getByRole('combobox', { name: 'Fee' }).selectOption('unconditional')
+  await expect(map).toHaveAttribute('data-feature-count', '1')
+  await expect(map).toHaveAttribute('data-map-ready', 'true')
   const box = await canvas.boundingBox()
   await canvas.click({ position: { x: box!.width / 2, y: box!.height / 2 } })
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
-  await rows
-    .first()
-    .getByRole('button', { name: /Remove .* from shortlist/ })
-    .click()
-  await expect(rows).toHaveCount(9)
-  await page.reload()
-  await page.getByText('Advanced filters', { exact: true }).click()
-  await page.getByRole('combobox', { name: 'Browse candidates' }).selectOption('shortlist')
-  await expect(rows).toHaveCount(9)
-  const after = await rows.evaluateAll((elements) =>
-    elements.map((el) => el.getAttribute('data-candidate-key')),
-  )
-  expect(after).toEqual(keys.slice(1))
-  await page.getByRole('button', { name: 'Replenish shortlist' }).click()
-  await expect(rows).toHaveCount(10)
+  const id = await map.getAttribute('data-selected-id')
+  await expect(page.locator('tr.row-selected')).toHaveAttribute('data-candidate-key', id!)
+  await page.unroute('**/api/admin/v1/free-parking?*')
+  await page.getByRole('combobox', { name: 'Parking duration' }).selectOption('120')
+  await expect
+    .poll(() =>
+      queries.some(
+        (u) =>
+          u.searchParams.get('minStayMinutes') === '120' &&
+          u.searchParams.get('maxStayMinutes') === '120',
+      ),
+    )
+    .toBe(true)
+  const rows = page.locator('tr[data-candidate-key]')
+  await expect(rows.first().locator('td').nth(2)).toContainText('2 h')
+  await page.getByRole('combobox', { name: 'Parking access' }).selectOption('customers')
+  await expect
+    .poll(() => queries.some((u) => u.searchParams.get('access') === 'customers'))
+    .toBe(true)
+  const previous = queries.length
+  await canvas.scrollIntoViewIfNeeded()
+  await page.locator('.discovery-map .maplibregl-ctrl-zoom-in').click()
+  await expect.poll(() => queries.length).toBeGreaterThan(previous)
   expect(
-    await rows.evaluateAll((elements) =>
-      elements.map((el) => el.getAttribute('data-candidate-key')),
-    ),
-  ).not.toContain(keys[0])
-  await page
-    .getByRole('combobox', { name: 'Free parking duration (loaded results only)' })
-    .selectOption('120')
-  await expect(page.locator('.map-frame')).toHaveAttribute(
-    'data-feature-count',
-    String(await rows.count()),
-  )
-  for (const row of await rows.all())
-    await expect(row.locator('td').nth(1)).not.toContainText('Unknown')
-  await page.locator('.map-frame').scrollIntoViewIfNeeded()
-  await expect(page.locator('.map-frame')).toHaveAttribute('data-map-ready', 'true')
+    queries.every((u) => Number(u.searchParams.get('limit')) <= 100 && u.searchParams.has('bbox')),
+  ).toBe(true)
   expect(posts).toEqual([])
-  await page.locator('.map-frame').screenshot({ path: info.outputPath('candidate-geometries.png') })
-  await page.locator('.candidate-table').scrollIntoViewIfNeeded()
-  await page.screenshot({ path: info.outputPath('free-candidates.png') })
+  await page.screenshot({ path: info.outputPath('free-parking-discovery.png'), fullPage: true })
 })
+
 test('analytics explains units and human progress without sampled completeness', async ({
   page,
 }, info) => {
@@ -556,11 +651,15 @@ test('one compact inspection publishes through the protected sequence with no re
       },
     })
   })
+  await page.getByRole('combobox', { name: 'Geographic scope' }).selectOption('all')
+  await page.getByRole('button', { name: 'Testikatu 1, Helsinki', exact: true }).click()
+  await page.getByRole('button', { name: 'Review parking', exact: true }).click()
   await page
-    .locator('tr[data-candidate-key]')
-    .filter({ has: page.getByRole('button', { name: 'Testikatu 1, Helsinki', exact: true }) })
-    .getByRole('button', { name: 'Review & publish', exact: true })
-    .click()
+    .getByLabel('Review reason')
+    .fill('Inspect source evidence and document parking permission.')
+  await page.getByRole('button', { name: 'Review creation', exact: true }).click()
+  expect(calls).toHaveLength(0)
+  await page.getByRole('button', { name: 'Confirm create review' }).click()
   const quick = page.getByRole('region', { name: 'Quick parking publication' })
   const submit = quick.getByRole('button', { name: 'Verify, approve & publish' })
   await expect(submit).toBeDisabled()
@@ -571,7 +670,7 @@ test('one compact inspection publishes through the protected sequence with no re
     'Mocked browser inspection documenting fee, access, unrestricted availability and exact parking geometry.'
   await quick.getByLabel('Inspection notes').fill(notes)
   await expect(submit).toBeDisabled()
-  expect(calls).toHaveLength(0)
+  expect(calls).toHaveLength(1)
   await quick.getByLabel(/^I checked the cited evidence and exact geometry/).check()
   await submit.click()
   await expect(quick).toContainText(
@@ -584,8 +683,7 @@ test('one compact inspection publishes through the protected sequence with no re
     'approve',
     'publish',
   ])
-  expect(calls.every((call) => call.body.reason === notes)).toBe(true)
-  await quick.getByRole('button', { name: 'Open saved review' }).click()
+  expect(calls.slice(1).every((call) => call.body.reason === notes)).toBe(true)
   await expect(page.getByRole('region', { name: 'Quick parking publication' })).toContainText(
     'Published.',
   )
