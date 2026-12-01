@@ -4,6 +4,7 @@ import type { ParkingRecord } from '../../types/parking'
 import { accessLabels, feeLabels } from '../../utils/discoveryPresentation'
 import { Badge, DetailDrawer, JsonFacts } from '../ui'
 import { CreateReview, ReviewInspection, SourceInspection } from './LiveCandidateDrawer'
+import QuickPublish from './QuickPublish'
 
 export default function DiscoveryDrawer({
   record,
@@ -17,6 +18,7 @@ export default function DiscoveryDrawer({
   const [reviewing, setReviewing] = useState(false)
   const [reviewId, setReviewId] = useState<string>()
   const [technical, setTechnical] = useState(false)
+  const [publishing, setPublishing] = useState(false)
   const linked =
     item.reviews.find((review) => review.effectiveState !== 'rejected') || item.reviews[0]
   const canStart = item.sourceType !== 'osm_roadside' || item.observationId !== null
@@ -40,6 +42,22 @@ export default function DiscoveryDrawer({
         Source evidence is not confirmation of free public parking. Check signs, access and
         conditions.
       </p>
+      {!reviewing && !linked && canStart && (
+        <QuickPublish
+          onBusyChange={setPublishing}
+          onCreated={setReviewId}
+          candidate={{
+            kind: item.sourceType,
+            source_record_id: item.sourceRecordId,
+            observation_id: item.observationId,
+            geometry: item.geometry,
+          }}
+          onOpenReview={(id) => {
+            setReviewId(id)
+            setReviewing(true)
+          }}
+        />
+      )}
       <dl className="facts">
         {[
           ['Maximum stay', record.duration!.label],
@@ -127,10 +145,10 @@ export default function DiscoveryDrawer({
       {!reviewing ? (
         <button
           className="button button-primary"
-          disabled={!linked && (!canStart || member?.role !== 'admin')}
+          disabled={publishing || (!linked && (!canStart || member?.role !== 'admin'))}
           onClick={() => {
             setReviewing(true)
-            setReviewId(linked?.id)
+            setReviewId(linked?.id || reviewId)
           }}
         >
           {member?.role === 'admin' ? 'Review parking' : 'Inspect review'}

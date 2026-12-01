@@ -179,153 +179,157 @@ function ParkingWorkspace({ demo }: { demo: boolean }) {
           </p>
         </>
       )}
-      <FilterBar>
-        <Select
-          label="Parking access"
-          value={access}
-          disabled={!discovering || demo}
-          onChange={(event) => {
-            setAccess(event.target.value as DiscoveryFilters['access'])
-            reset()
-          }}
-        >
-          <option value="all">All access</option>
-          <option value="public">Public</option>
-          <option value="customers">Customers only</option>
-          <option value="private">Private</option>
-          <option value="permit_restricted">Permit / restricted</option>
-          <option value="unknown">Unknown</option>
-          <option value="permissive">Permissive</option>
-        </Select>
-        <Select
-          label="Parking duration"
-          value={duration}
-          disabled={!discovering || demo}
-          onChange={(event) => {
-            setDuration(event.target.value)
-            reset()
-          }}
-        >
-          {durationOptions.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Fee"
-          value={fee}
-          disabled={!discovering || demo}
-          onChange={(event) => {
-            setFee(event.target.value as DiscoveryFilters['fee'])
-            reset()
-          }}
-        >
-          <option value="all">All free-reported</option>
-          <option value="unconditional">Unconditionally free</option>
-          <option value="conditional">Conditionally free</option>
-        </Select>
-        <Select
-          label="Verification"
-          value={verification}
-          disabled={demo}
-          onChange={(event) => {
-            setVerification(event.target.value)
-            reset()
-          }}
-        >
-          <option value="source">Source-reported</option>
-          <option value="pending_review">Under review</option>
-          <option value="verified">Verified</option>
-          <option value="published">Published</option>
-        </Select>
-        <Select
-          label="Source type"
-          value={source}
-          disabled={!discovering || demo}
-          onChange={(event) => {
-            setSource(event.target.value as DiscoveryFilters['source'])
-            reset()
-          }}
-        >
-          <option value="all">All OSM parking</option>
-          <option value="osm_dedicated">Parking facilities</option>
-          <option value="osm_roadside">Roadside parking</option>
-        </Select>
-        {verification === 'pending_review' && (
-          <Select
-            label="Review status"
-            value={reviewStatus}
-            onChange={(event) => {
-              setReviewStatus(event.target.value)
-              reset()
-            }}
-          >
-            <option value="pending_review">Pending review</option>
-            <option value="needs_more_evidence">Needs evidence</option>
-            <option value="recheck_required">Needs rechecking</option>
-            <option value="rejected">Rejected history</option>
-          </Select>
-        )}
-        <Select
-          label="Geographic scope"
-          value={geography ? 'map' : 'all'}
-          disabled={demo}
-          onChange={(event) => {
-            setGeography(event.target.value === 'map')
-            reset()
-          }}
-        >
-          <option value="map">Current map area</option>
-          <option value="all">All stored coverage (includes missing geometry)</option>
-        </Select>
-      </FilterBar>
-      <p className="table-context">
-        {demo
-          ? 'Synthetic examples; live reads and review actions are paused.'
-          : !discovering
-            ? 'Showing the server review list. Access, fee, duration and source-type filters apply only to Source-reported discovery and are disabled here.'
-            : minutes
-              ? 'Exact normalized baseline maximum stay. Conditional-only limits without a reliable baseline are excluded.'
-              : 'Known duration includes conditional rules. Unknown duration is never treated as unlimited.'}
-      </p>
-      {demo && (
-        <input
-          className="discovery-search"
-          aria-label="Search candidates"
-          placeholder="Search demo examples"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      )}
-      <section className="discovery-map" aria-label="Parking map and legend">
-        <MapView
-          records={rows}
-          selectedId={selectedId}
-          onSelect={(id) => {
-            const row = rows.find((record) => record.id === id)
-            if (row) select(row)
-          }}
-          initialBounds={HELSINKI_BOUNDS}
-          onBoundsChange={!demo ? viewport : undefined}
-          message={
-            demo
-              ? 'Demo coordinates are intentionally omitted'
-              : discovering
-                ? 'Source-reported parking'
-                : 'Human parking reviews'
-          }
-        />
-        {discovering && (
-          <p className="discovery-legend">
-            <span className="legend-public">Public free reported</span>
-            <span className="legend-conditional">Customers / conditional</span>
-            <span className="legend-unknown">Private / restricted / unknown</span>
-            <span className="legend-conflict">Fee conflict / unclear</span>
-            <span>Verification is shown separately in badges.</span>
+      <div className="parking-map-workspace">
+        <aside className="parking-filters" aria-label="Parking filters">
+          <FilterBar>
+            <Select
+              label="Parking access"
+              value={access}
+              disabled={!discovering || demo}
+              onChange={(event) => {
+                setAccess(event.target.value as DiscoveryFilters['access'])
+                reset()
+              }}
+            >
+              <option value="all">All access</option>
+              <option value="public">Public</option>
+              <option value="customers">Customers only</option>
+              <option value="private">Private</option>
+              <option value="permit_restricted">Permit / restricted</option>
+              <option value="unknown">Unknown</option>
+              <option value="permissive">Permissive</option>
+            </Select>
+            <Select
+              label="Parking duration"
+              value={duration}
+              disabled={!discovering || demo}
+              onChange={(event) => {
+                setDuration(event.target.value)
+                reset()
+              }}
+            >
+              {durationOptions.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Select
+              label="Fee"
+              value={fee}
+              disabled={!discovering || demo}
+              onChange={(event) => {
+                setFee(event.target.value as DiscoveryFilters['fee'])
+                reset()
+              }}
+            >
+              <option value="all">All free-reported</option>
+              <option value="unconditional">Unconditionally free</option>
+              <option value="conditional">Conditionally free</option>
+            </Select>
+            <Select
+              label="Verification"
+              value={verification}
+              disabled={demo}
+              onChange={(event) => {
+                setVerification(event.target.value)
+                reset()
+              }}
+            >
+              <option value="source">Source-reported</option>
+              <option value="pending_review">Under review</option>
+              <option value="verified">Verified</option>
+              <option value="published">Published</option>
+            </Select>
+            <Select
+              label="Source type"
+              value={source}
+              disabled={!discovering || demo}
+              onChange={(event) => {
+                setSource(event.target.value as DiscoveryFilters['source'])
+                reset()
+              }}
+            >
+              <option value="all">All OSM parking</option>
+              <option value="osm_dedicated">Parking facilities</option>
+              <option value="osm_roadside">Roadside parking</option>
+            </Select>
+            {verification === 'pending_review' && (
+              <Select
+                label="Review status"
+                value={reviewStatus}
+                onChange={(event) => {
+                  setReviewStatus(event.target.value)
+                  reset()
+                }}
+              >
+                <option value="pending_review">Pending review</option>
+                <option value="needs_more_evidence">Needs evidence</option>
+                <option value="recheck_required">Needs rechecking</option>
+                <option value="rejected">Rejected history</option>
+              </Select>
+            )}
+            <Select
+              label="Geographic scope"
+              value={geography ? 'map' : 'all'}
+              disabled={demo}
+              onChange={(event) => {
+                setGeography(event.target.value === 'map')
+                reset()
+              }}
+            >
+              <option value="map">Current map area</option>
+              <option value="all">All stored coverage (includes missing geometry)</option>
+            </Select>
+          </FilterBar>
+          <p className="table-context">
+            {demo
+              ? 'Synthetic examples; live reads and review actions are paused.'
+              : !discovering
+                ? 'Showing the server review list. Access, fee, duration and source-type filters apply only to Source-reported discovery and are disabled here.'
+                : minutes
+                  ? 'Exact normalized baseline maximum stay. Conditional-only limits without a reliable baseline are excluded.'
+                  : 'Known duration includes conditional rules. Unknown duration is never treated as unlimited.'}
           </p>
-        )}
-      </section>
+          {demo && (
+            <input
+              className="discovery-search"
+              aria-label="Search candidates"
+              placeholder="Search demo examples"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          )}
+        </aside>
+        <section className="discovery-map" aria-label="Parking map and legend">
+          <MapView
+            records={rows}
+            selectedId={selectedId}
+            onSelect={(id) => {
+              const row = rows.find((record) => record.id === id)
+              if (row) select(row)
+            }}
+            initialBounds={HELSINKI_BOUNDS}
+            onBoundsChange={!demo ? viewport : undefined}
+            message={
+              demo
+                ? 'Demo coordinates are intentionally omitted'
+                : discovering
+                  ? 'Source-reported parking'
+                  : 'Human parking reviews'
+            }
+          />
+          {discovering && (
+            <p className="discovery-legend">
+              <span className="legend-public">Public free reported</span>
+              <span className="legend-conditional">Customers / conditional</span>
+              <span className="legend-unknown">Private / restricted / unknown</span>
+              <span className="legend-conflict">Fee conflict / unclear</span>
+              <span>Verification is shown separately in badges.</span>
+            </p>
+          )}
+        </section>
+      </div>
       <div role="status" className="discovery-results">
         {demo
           ? rows.length + ' synthetic examples'

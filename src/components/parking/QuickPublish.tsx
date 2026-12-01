@@ -3,22 +3,18 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthProvider'
 import { useWorkspace } from '../../app/Workspace'
 import { useRefreshAdmin } from '../../hooks/useAdmin'
-import type { Candidate, ReviewDetail } from '../../api/admin'
-import { evidenceSchema, reasonSchema, correctedGeometrySchema } from '../../api/reviewValidation'
-import type { Evidence } from '../../api/reviewValidation'
+import type { ReviewDetail } from '../../api/admin'
+import { correctedGeometrySchema } from '../../api/reviewValidation'
 import {
   isPublished,
   PublishFlowError,
   quickPublish,
+  publicationReason,
   reusableEvidence,
 } from '../../api/quickPublish'
-import type { PublishStep } from '../../api/quickPublish'
+import type { PublishCandidate, PublishStep } from '../../api/quickPublish'
 import { ewkbToGeoJSON } from '../../utils/ewkb'
 
-const localNow = () => {
-  const date = new Date()
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-}
 export default function QuickPublish({
   candidate,
   detail,
@@ -28,7 +24,7 @@ export default function QuickPublish({
   onBusyChange,
   reload,
 }: {
-  candidate?: Candidate
+  candidate?: PublishCandidate
   detail?: ReviewDetail
   refreshing?: boolean
   onCreated?: (id: string) => void
@@ -45,14 +41,7 @@ export default function QuickPublish({
       ? inspection
       : detail
   const [reviewId, setReviewId] = useState(detail?.review.id)
-  const [method, setMethod] = useState<'on_site_signage' | 'authoritative_document'>(
-    'on_site_signage',
-  )
-  const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
-  const [checkedAt, setCheckedAt] = useState(localNow)
-  const [confirmed, setConfirmed] = useState(false)
-  const [resolutions, setResolutions] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [step, setStep] = useState<PublishStep>('Inspecting review')
   const [error, setError] = useState('')
@@ -80,40 +69,7 @@ export default function QuickPublish({
   const published =
     (publishedVersion !== null && (!current || current.review.version <= publishedVersion)) ||
     (current && isPublished(current))
-  const evidence = evidenceSchema.safeParse({
-    method,
-    checkedAt:
-      checkedAt && Number.isFinite(Date.parse(checkedAt)) ? new Date(checkedAt).toISOString() : '',
-    references: [
-      {
-        kind: method === 'on_site_signage' ? 'photo' : 'document',
-        reference: reference.trim(),
-        description: notes.trim(),
-      },
-    ],
-    fee: { value: 'free', statement: notes.trim(), references: [0] },
-    access: { value: 'public', statement: notes.trim(), references: [0] },
-    availability: { value: 'unconditional', statement: notes.trim(), references: [0] },
-    physicalLocation: { value: 'exact', statement: notes.trim(), references: [0] },
-    restrictions: {
-      maxStayMinutes: null,
-      parkingDiscRequired: false,
-      timeConditions: [],
-      vehicleConditions: [],
-    },
-    resolutions: (current?.conflicts || []).map((conflict) => ({
-      conflictId: conflict.id,
-      explanation: resolutions[conflict.id] || '',
-      references: [0],
-    })),
-    justification: notes.trim(),
-  } satisfies Evidence)
-  const valid =
-    confirmed &&
-    reasonSchema.safeParse(notes.trim() || saved?.justification || '').success &&
-    (saved || evidence.success) &&
-    exactGeometry &&
-    !retired
+  const valid = exactGeometry && !retired
   async function submit() {
     if (!valid || busy || refreshing || needsReload || flight.current) return
     const controller = new AbortController()
@@ -125,8 +81,10 @@ export default function QuickPublish({
       const result = await quickPublish(auth.api, {
         candidate,
         review: current,
-        reason: notes.trim() || saved?.justification || '',
-        ...(saved ? {} : evidence.success ? { evidence: evidence.data } : {}),
+        reason: notes.trim()
+          ? publicationReason(notes)
+          : saved?.justification || publicationReason(''),
+        adminConfirmed: true,
         signal: controller.signal,
         onStep: setStep,
         onInspection: setInspection,
@@ -147,7 +105,6 @@ export default function QuickPublish({
         `${failure instanceof PublishFlowError ? `${failure.step} stopped. ` : ''}${(failure as Error).message}`,
       )
       setNeedsReload(true)
-      setConfirmed(false)
       await refresh()
     } finally {
       setBusy(false)
@@ -164,7 +121,6 @@ export default function QuickPublish({
       await reload?.()
       setNeedsReload(false)
       setError('')
-      setConfirmed(false)
     } catch (failure) {
       setError((failure as Error).message)
     } finally {
@@ -195,110 +151,27 @@ export default function QuickPublish({
         >
           <p>
             {saved
-              ? 'Your saved evidence is ready to reuse. Confirm publication; a new note is optional.'
-              : 'Add one inspected photo or document and write your findings once.'}{' '}
-            Verification and approval run when you publish.
+              ? 'Saved findings will be reused when you publish.'
+              : 'Publishing confirms your admin review: parking is free, public and unrestricted, and the location is exact.'}{' '}
+            Verification and approval are included.
           </p>
           <fieldset disabled={busy || refreshing || needsReload}>
-            <legend className="sr-only">Publication evidence and confirmation</legend>
-            {saved ? (
-              <div className="saved-publication-evidence">
-                <strong>Saved evidence</strong>
-                <p>{saved.justification}</p>
-                <p>
-                  Checked {new Date(saved.checkedAt).toLocaleString()} · {saved.references.length}{' '}
-                  cited reference{saved.references.length === 1 ? '' : 's'}
-                </p>
-              </div>
-            ) : (
-              <>
-                <label>
-                  Evidence type
-                  <select
-                    value={method}
-                    onChange={(event) => setMethod(event.target.value as typeof method)}
-                  >
-                    <option value="on_site_signage">Signage photo</option>
-                    <option value="authoritative_document">Official document</option>
-                  </select>
-                </label>
-                <label>
-                  {method === 'on_site_signage'
-                    ? 'Photo URL or stable reference'
-                    : 'Document URL or stable reference'}
-                  <input
-                    value={reference}
-                    onChange={(event) => setReference(event.target.value)}
-                    required
-                    maxLength={2000}
-                    placeholder="https://… or urn:…"
-                  />
-                </label>
-                <label>
-                  When did you inspect it?
-                  <input
-                    type="datetime-local"
-                    value={checkedAt}
-                    onChange={(event) => setCheckedAt(event.target.value)}
-                    required
-                    max={localNow()}
-                  />
-                </label>
-              </>
-            )}
+            <legend className="sr-only">Publish parking</legend>
             <label>
-              {saved ? 'Publication note (optional)' : 'Inspection notes'}
+              Notes (optional)
               <textarea
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
-                required={!saved}
-                minLength={saved ? 20 : 30}
-                maxLength={4000}
-                placeholder={
-                  saved
-                    ? 'Leave blank to reuse the saved evidence notes as the audit reason.'
-                    : 'What does your evidence show about cost, public access, restrictions and the exact location? (30+ characters)'
-                }
+                maxLength={3800}
+                placeholder="Add a note if needed"
               />
-            </label>
-            {!saved && (
-              <p className="muted">
-                These notes and your citation are saved with all four findings and reused as the
-                audit reason.
-              </p>
-            )}
-            {!saved &&
-              current?.conflicts.map((conflict) => (
-                <label key={conflict.id}>
-                  Explain source conflict: {conflict.reason}
-                  <textarea
-                    required
-                    minLength={30}
-                    maxLength={4000}
-                    value={resolutions[conflict.id] || ''}
-                    onChange={(event) =>
-                      setResolutions((value) => ({ ...value, [conflict.id]: event.target.value }))
-                    }
-                  />
-                  <small>Explain how the cited evidence resolves this conflict.</small>
-                </label>
-              ))}
-            <label className="publication-confirmation">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(event) => setConfirmed(event.target.checked)}
-              />
-              {saved
-                ? 'I have checked the saved evidence and exact geometry. I authorize verification, approval and public publication.'
-                : 'I checked the cited evidence and exact geometry: parking is free, public, available at all times, with no time, disc or vehicle restrictions. I authorize verification, approval and publication.'}
             </label>
             <button
               type="submit"
               className="button button-primary"
               disabled={!valid || busy || refreshing || needsReload}
             >
-              {busy ? `${step}…` : 'Verify, approve & publish'}
+              {busy ? `${step}…` : 'Publish parking'}
             </button>
           </fieldset>
         </form>

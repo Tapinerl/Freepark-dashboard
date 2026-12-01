@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
 import { discoveryItem } from '../test/discoveryFixture'
+import { publicFixture } from '../test/publicFixture'
 import { WorkspaceProvider } from './Workspace'
 import { AuthProvider } from '../auth/AuthProvider'
 import {
@@ -177,6 +178,34 @@ function workingSetBackend() {
   })
 }
 describe('authenticated dashboard', () => {
+  it('shows published locations immediately on Overview and refreshes the map after publication changes', async () => {
+    let spots = [publicFixture]
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes('/api/parking-spots?')
+        ? Response.json({ scope: 'published', ...page(spots, 0, spots.length, 25) })
+        : mockBackend(url),
+    )
+    const { user, cache } = mount('/overview')
+    await ready()
+    await waitFor(() =>
+      expect(screen.getByLabelText('Helsinki map')).toHaveAttribute('data-map-records', '1'),
+    )
+    expect(screen.getByRole('heading', { name: 'Published parking spots' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Select first mapped source' }))
+    expect(
+      screen.getByRole('heading', { name: `Parking ${publicFixture.id.slice(0, 8)}` }),
+    ).toBeInTheDocument()
+    spots = []
+    await act(async () => {
+      await cache.invalidateQueries({ queryKey: ['published'] })
+    })
+    await waitFor(() =>
+      expect(screen.getByLabelText('Helsinki map')).toHaveAttribute('data-map-records', '0'),
+    )
+    expect(
+      screen.queryByRole('heading', { name: `Parking ${publicFixture.id.slice(0, 8)}` }),
+    ).not.toBeInTheDocument()
+  })
   it('shows discovery across original classifications with separate summary units and map selection', async () => {
     const items = ['public', 'customers', 'private', 'unknown'].map((access, index) => ({
       ...discoveryItem,
@@ -338,7 +367,7 @@ describe('authenticated dashboard', () => {
     expect(posts().some(([url]) => url.includes('/sources/'))).toBe(false)
   })
 
-  it('reuses saved evidence with a confirmation and publish click, without retyping notes', async () => {
+  it('reuses saved evidence with one publish click and optional notes', async () => {
     let current = {
       ...review,
       evidence: {
@@ -379,10 +408,9 @@ describe('authenticated dashboard', () => {
     const { user, cache } = mount('/parking-spots')
     await openReview(user)
     const quick = within(screen.getByRole('region', { name: 'Quick parking publication' }))
-    expect(quick.getByLabelText('Publication note (optional)')).toHaveValue('')
+    expect(quick.getByLabelText('Notes (optional)')).toHaveValue('')
     expect(quick.queryByLabelText('Photo URL or stable reference')).not.toBeInTheDocument()
-    await user.click(quick.getByLabelText(/^I have checked the saved evidence and exact geometry/))
-    await user.click(quick.getByRole('button', { name: 'Verify, approve & publish' }))
+    await user.click(quick.getByRole('button', { name: 'Publish parking' }))
     await screen.findByText(
       'Published. This parking location is now available through public search.',
     )
@@ -398,14 +426,14 @@ describe('authenticated dashboard', () => {
     await act(async () => {
       await cache.invalidateQueries({ queryKey: ['admin'] })
     })
-    await screen.findByLabelText('Publication note (optional)')
+    await screen.findByLabelText('Notes (optional)')
     expect(
       screen.queryByText(
         'Published. This parking location is now available through public search.',
       ),
     ).not.toBeInTheDocument()
   })
-  it('publishes from one compact evidence form with one explicit publication intent', async () => {
+  it.each(['', 'OK'])('publishes directly from discovery with optional notes %j', async (note) => {
     workingSetBackend()
     const original = fetchMock.getMockImplementation()!
     let current = { ...review }
@@ -431,27 +459,14 @@ describe('authenticated dashboard', () => {
     const { user } = mount('/parking-spots')
     await ready('Parking spots')
     await user.click(await screen.findByRole('button', { name: 'Test Street 1, Helsinki' }))
-    await user.click(screen.getByRole('button', { name: 'Review parking' }))
-    await user.type(
-      screen.getByLabelText('Review reason'),
-      'Inspect real signage and document parking permission.',
-    )
-    await user.click(screen.getByRole('button', { name: 'Review creation' }))
-    await user.click(screen.getByRole('button', { name: 'Confirm create review' }))
-    await screen.findByRole('heading', { name: 'Review operations' })
     const quick = within(screen.getByRole('region', { name: 'Quick parking publication' }))
-    const publish = quick.getByRole('button', { name: 'Verify, approve & publish' })
-    expect(publish).toBeDisabled()
-    await user.type(
-      quick.getByLabelText('Photo URL or stable reference'),
-      'https://example.invalid/inspected-sign.jpg',
-    )
-    const note =
-      'Mocked inspection notes documenting fee, public access, restrictions and exact location.'
-    await user.type(quick.getByLabelText('Inspection notes'), note)
-    expect(publish).toBeDisabled()
-    expect(posts()).toHaveLength(1)
-    await user.click(quick.getByLabelText(/^I checked the cited evidence and exact geometry/))
+    const publish = quick.getByRole('button', { name: 'Publish parking' })
+    expect(publish).toBeEnabled()
+    expect(quick.getByLabelText('Notes (optional)')).not.toBeRequired()
+    expect(quick.queryByLabelText('Evidence type')).not.toBeInTheDocument()
+    expect(quick.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(posts()).toHaveLength(0)
+    if (note) await user.type(quick.getByLabelText('Notes (optional)'), note)
     await user.dblClick(publish)
     await screen.findByText(
       'Published. This parking location is now available through public search.',
@@ -464,13 +479,13 @@ describe('authenticated dashboard', () => {
       'publish',
     ])
     const body = JSON.parse(posts()[1][1].body)
-    expect(body.evidence.fee.statement).toBe(note)
-    expect(body.evidence.access.statement).toBe(note)
-    expect(body.evidence.references[0].reference).toBe('https://example.invalid/inspected-sign.jpg')
+    expect(body.evidence.method).toBe('admin_confirmation')
+    expect(body.evidence.references).toEqual([])
+    if (note) expect(body.reason).toContain(note)
     expect(
       posts()
         .slice(1)
-        .every(([, init]) => JSON.parse(init.body).reason === note),
+        .every(([, init]) => JSON.parse(init.body).reason.includes('Administrator confirmed')),
     ).toBe(true)
   })
 

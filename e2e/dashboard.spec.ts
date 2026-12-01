@@ -3,6 +3,7 @@ import type { Review, ReviewDetail } from '../src/api/admin'
 import { discoveryItem, discoverySummary } from '../src/test/discoveryFixture'
 import type { DiscoveryItem } from '../src/api/discovery'
 import { geometryReference } from '../src/utils/parkingPresentation'
+import { publicFixture } from '../src/test/publicFixture'
 const userId = '10000000-0000-4000-8000-000000000001'
 const sourceId = '20000000-0000-4000-8000-000000000001'
 const member = { issuer: 'http://127.0.0.1:54321/auth/v1', subject: userId, role: 'admin' }
@@ -338,6 +339,14 @@ test('authenticated overview proportions, MapLibre worker and responsive navigat
       errors.push(message.text())
   })
   const mobile = info.project.name === 'mobile'
+  await page.route('**/backend/api/parking-spots?*', (route) =>
+    route.fulfill({
+      json: {
+        scope: 'published',
+        ...paged([{ ...publicFixture, geometry: { type: 'Point', coordinates: [24.95, 60.18] } }]),
+      },
+    }),
+  )
   await navigate(page, 'Overview', mobile)
   await expect(page.locator('.metric-value').first()).toHaveText('2')
   await expect(page.getByRole('region', { name: 'Interactive Helsinki parking map' })).toBeVisible()
@@ -345,6 +354,19 @@ test('authenticated overview proportions, MapLibre worker and responsive navigat
   await expect(page.locator('.map-frame')).toHaveAttribute('data-map-ready', 'true', {
     timeout: 20000,
   })
+  await expect(page.locator('.map-frame')).toHaveAttribute('data-feature-count', '1')
+  await expect(
+    page.getByRole('heading', { name: 'Published parking spots', exact: true }),
+  ).toBeVisible()
+  const overviewCanvas = page.locator('.maplibregl-canvas')
+  const canvasBounds = await overviewCanvas.boundingBox()
+  await overviewCanvas.click({
+    position: { x: canvasBounds!.width / 2, y: canvasBounds!.height / 2 },
+  })
+  await expect(
+    page.getByRole('heading', { name: `Parking ${publicFixture.id.slice(0, 8)}` }),
+  ).toBeVisible()
+  await expect(page.locator('.area-panel')).toContainText('OpenStreetMap · surface')
   await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true })
   await navigate(page, 'Parking spots', mobile)
   await expect(page.locator('.map-frame')).toHaveAttribute('data-map-ready', 'true', {
@@ -353,6 +375,22 @@ test('authenticated overview proportions, MapLibre worker and responsive navigat
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   )
+  const filters = await page.getByRole('complementary', { name: 'Parking filters' }).boundingBox()
+  const map = await page.locator('.discovery-map .map-frame').boundingBox()
+  expect(filters).not.toBeNull()
+  expect(map).not.toBeNull()
+  if (!mobile) {
+    expect(map!.x).toBeGreaterThan(filters!.x + filters!.width)
+    expect(map!.width).toBeGreaterThan(filters!.width * 2)
+    expect(map!.height).toBeGreaterThanOrEqual(560)
+  } else {
+    expect(map!.y).toBeGreaterThan(filters!.y + filters!.height)
+  }
+  const access = await page.getByRole('combobox', { name: 'Parking access' }).boundingBox()
+  const duration = await page.getByRole('combobox', { name: 'Parking duration' }).boundingBox()
+  expect(duration!.y).toBeGreaterThan(access!.y + access!.height)
+  expect(duration!.x).toBeCloseTo(access!.x, 0)
+  await page.screenshot({ path: info.outputPath('parking-map-layout.png'), fullPage: true })
   expect(errors).toEqual([])
 })
 
@@ -368,6 +406,10 @@ test('live candidate inspection, explicit creation guard and keyboard focus rest
   const row = page.getByRole('button', { name: 'Testikatu 2, Helsinki', exact: true })
   await row.click()
   const dialog = page.getByRole('dialog')
+  const position = await dialog.boundingBox()
+  const viewport = page.viewportSize()!
+  expect(Math.abs(position!.x + position!.width / 2 - viewport.width / 2)).toBeLessThan(2)
+  expect(Math.abs(position!.y + position!.height / 2 - viewport.height / 2)).toBeLessThan(2)
   await dialog.getByText('Technical details', { exact: true }).click()
   await expect(dialog.getByText('Original parking tags and source payload')).toBeVisible()
   await expect(
@@ -554,9 +596,7 @@ test('analytics explains units and human progress without sampled completeness',
   await page.screenshot({ path: info.outputPath('analytics.png') })
 })
 
-test('one compact inspection publishes through the protected sequence with no repeated forms', async ({
-  page,
-}, info) => {
+test('one click publishes with optional notes and no evidence form', async ({ page }, info) => {
   const reviewId = '40000000-0000-4000-8000-000000000001'
   const row = candidates[0]
   let published = false
@@ -653,25 +693,14 @@ test('one compact inspection publishes through the protected sequence with no re
   })
   await page.getByRole('combobox', { name: 'Geographic scope' }).selectOption('all')
   await page.getByRole('button', { name: 'Testikatu 1, Helsinki', exact: true }).click()
-  await page.getByRole('button', { name: 'Review parking', exact: true }).click()
-  await page
-    .getByLabel('Review reason')
-    .fill('Inspect source evidence and document parking permission.')
-  await page.getByRole('button', { name: 'Review creation', exact: true }).click()
-  expect(calls).toHaveLength(0)
-  await page.getByRole('button', { name: 'Confirm create review' }).click()
   const quick = page.getByRole('region', { name: 'Quick parking publication' })
-  const submit = quick.getByRole('button', { name: 'Verify, approve & publish' })
-  await expect(submit).toBeDisabled()
-  await quick
-    .getByLabel('Photo URL or stable reference')
-    .fill('https://example.invalid/browser-test-sign.jpg')
-  const notes =
-    'Mocked browser inspection documenting fee, access, unrestricted availability and exact parking geometry.'
-  await quick.getByLabel('Inspection notes').fill(notes)
-  await expect(submit).toBeDisabled()
-  expect(calls).toHaveLength(1)
-  await quick.getByLabel(/^I checked the cited evidence and exact geometry/).check()
+  const submit = quick.getByRole('button', { name: 'Publish parking' })
+  await expect(submit).toBeEnabled()
+  await expect(quick.getByLabel('Notes (optional)')).toBeEmpty()
+  await expect(quick.getByRole('checkbox')).toHaveCount(0)
+  await expect(quick.getByText('Evidence type', { exact: true })).toHaveCount(0)
+  expect(calls).toHaveLength(0)
+  await page.screenshot({ path: info.outputPath('publish-dialog.png') })
   await submit.click()
   await expect(quick).toContainText(
     'Published. This parking location is now available through public search.',
@@ -683,10 +712,16 @@ test('one compact inspection publishes through the protected sequence with no re
     'approve',
     'publish',
   ])
-  expect(calls.slice(1).every((call) => call.body.reason === notes)).toBe(true)
+  expect(
+    calls.slice(1).every((call) => String(call.body.reason).includes('Administrator confirmed')),
+  ).toBe(true)
+  expect(calls[1].body.evidence).toMatchObject({ method: 'admin_confirmation', references: [] })
   await expect(page.getByRole('region', { name: 'Quick parking publication' })).toContainText(
     'Published.',
   )
-  await expect(page.getByText('Individual review actions')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open saved review' })).toBeVisible()
   await page.screenshot({ path: info.outputPath('compact-publication.png') })
+  await page.getByRole('button', { name: 'Open saved review' }).click()
+  await expect(page.getByText('Individual review actions')).toBeVisible()
+  expect(calls).toHaveLength(5)
 })

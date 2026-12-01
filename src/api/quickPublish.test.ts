@@ -80,6 +80,33 @@ describe('single-intent protected publication', () => {
     expect(vi.mocked(api.act).mock.calls.map((call) => call[1])).toEqual(['publish'])
     expect(api.create).not.toHaveBeenCalled()
   })
+  it('records an explicit admin confirmation without citations and acknowledges current source conflicts', async () => {
+    const detail: ReviewDetail = {
+      ...inspection,
+      conflicts: [
+        { id: 'current-source-conflict', sourceRecordId: ids.record, reason: 'access:unknown' },
+      ],
+    }
+    const { api, input } = setup(detail)
+    await quickPublish(api, { ...input, candidate, adminConfirmed: true })
+    const calls = vi.mocked(api.act).mock.calls
+    expect(calls.map((call) => call[1])).toEqual(['evidence', 'decision', 'approve', 'publish'])
+    expect(calls[0][2]).toMatchObject({
+      expectedVersion: review.version,
+      evidence: {
+        method: 'admin_confirmation',
+        references: [],
+        resolutions: [{ conflictId: 'current-source-conflict', references: [] }],
+      },
+    })
+  })
+  it('requires explicit admin intent when there are no saved findings or supplied evidence', async () => {
+    const { api, input } = setup(inspection)
+    await expect(quickPublish(api, { ...input, review: inspection })).rejects.toThrow(
+      'inspected photo or document',
+    )
+    expect(api.act).not.toHaveBeenCalled()
+  })
   it('does not republish or unpublish an already published current review', async () => {
     const detail = detailWithEvidence()
     detail.effectiveState = 'verified'

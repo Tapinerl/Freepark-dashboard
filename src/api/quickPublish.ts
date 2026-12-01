@@ -4,6 +4,11 @@ import { evidenceSchema, reasonSchema } from './reviewValidation'
 import type { Evidence } from './reviewValidation'
 import { object } from '../utils/parkingPresentation'
 
+export type PublishCandidate = Pick<
+  Candidate,
+  'kind' | 'source_record_id' | 'observation_id' | 'geometry'
+>
+
 export type PublishStep =
   | 'Inspecting review'
   | 'Creating review'
@@ -97,14 +102,50 @@ export class PublishFlowError extends Error {
   }
 }
 
+export const DEFAULT_PUBLICATION_REASON =
+  'Administrator confirmed free public parking, unrestricted availability and the exact location for publication.'
+
+export function publicationReason(notes: string) {
+  return notes.trim()
+    ? `${DEFAULT_PUBLICATION_REASON} Note: ${notes.trim()}`
+    : DEFAULT_PUBLICATION_REASON
+}
+
+// The publish click is an explicit administrator attestation, not a document inspection.
+function adminConfirmation(detail: ReviewDetail, reason: string): Evidence {
+  const finding = <T extends string>(value: T) => ({ value, statement: reason, references: [] })
+  return evidenceSchema.parse({
+    method: 'admin_confirmation',
+    checkedAt: new Date().toISOString(),
+    references: [],
+    fee: finding('free'),
+    access: finding('public'),
+    availability: finding('unconditional'),
+    physicalLocation: finding('exact'),
+    restrictions: {
+      maxStayMinutes: null,
+      parkingDiscRequired: false,
+      timeConditions: [],
+      vehicleConditions: [],
+    },
+    resolutions: detail.conflicts.map((conflict) => ({
+      conflictId: conflict.id,
+      explanation: `Administrator confirmed publication after reviewing source conflict: ${conflict.reason}.`,
+      references: [],
+    })),
+    justification: reason,
+  })
+}
+
 // One explicit user intent, separate protected backend commands. Never retry mutations.
 export async function quickPublish(
   api: AdminApi,
   input: {
-    candidate?: Candidate
+    candidate?: PublishCandidate
     review?: ReviewDetail
     reason: string
     evidence?: Evidence
+    adminConfirmed?: boolean
     signal: AbortSignal
     onStep: (step: PublishStep) => void
     onInspection: (detail: ReviewDetail) => void
@@ -160,7 +201,9 @@ export async function quickPublish(
       throw new Error('This review is retired.')
     if (detail.currentSources.some((source) => source.snapshot.syntheticFixture === true))
       throw new Error('Synthetic development records cannot be published.')
-    const supporting = evidence || reusableEvidence(detail)
+    const saved = reusableEvidence(detail)
+    const supporting =
+      evidence || saved || (input.adminConfirmed ? adminConfirmation(detail, reason) : null)
     if (!supporting)
       throw new Error('Add a current inspected photo or document and confirm your findings.')
     if (
@@ -174,15 +217,20 @@ export async function quickPublish(
       )
     let current = detail.review
     let approved = hasCurrentApproval(detail)
-    if (evidence) {
+    const updatedEvidence = evidence || (!saved ? supporting : null)
+    if (updatedEvidence) {
       progress('Saving evidence')
       current = (
-        await api.act(reviewId, 'evidence', { expectedVersion: current.version, reason, evidence })
+        await api.act(reviewId, 'evidence', {
+          expectedVersion: current.version,
+          reason,
+          evidence: updatedEvidence,
+        })
       ).data
       check()
       approved = false
     }
-    if (evidence || detail.effectiveState !== 'verified') {
+    if (updatedEvidence || detail.effectiveState !== 'verified') {
       progress('Verifying')
       current = (
         await api.act(reviewId, 'decision', {

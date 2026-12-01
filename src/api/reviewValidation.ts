@@ -27,15 +27,20 @@ const cited = <T extends z.ZodType>(value: T) =>
     .object({
       value,
       statement: explanation,
-      references: z.array(z.number().int().nonnegative()).min(1).max(20),
+      references: z.array(z.number().int().nonnegative()).max(20),
     })
     .strict()
 export const evidenceSchema = z
   .object({
-    method: z.enum(['on_site_signage', 'authoritative_document', 'developer_test']),
+    method: z.enum([
+      'on_site_signage',
+      'authoritative_document',
+      'developer_test',
+      'admin_confirmation',
+    ]),
     checkedAt: z.iso.datetime({ offset: true }),
     nextReviewAt: z.iso.datetime({ offset: true }).optional(),
-    references: z.array(reference).min(1).max(20),
+    references: z.array(reference).max(20),
     fee: cited(z.enum(['free', 'paid', 'conditional', 'unknown'])),
     access: cited(
       z.enum(['public', 'private', 'customers', 'permit_only', 'restricted', 'unknown']),
@@ -56,7 +61,7 @@ export const evidenceSchema = z
           .object({
             conflictId: z.string().min(1).max(200),
             explanation,
-            references: z.array(z.number().int().nonnegative()).min(1).max(20),
+            references: z.array(z.number().int().nonnegative()).max(20),
           })
           .strict(),
       )
@@ -65,7 +70,11 @@ export const evidenceSchema = z
   })
   .strict()
   .superRefine((e, ctx) => {
+    if (e.method !== 'admin_confirmation' && !e.references.length)
+      ctx.addIssue({ code: 'custom', message: 'A photo or document reference is required.' })
     for (const finding of [e.fee, e.access, e.availability, e.physicalLocation, ...e.resolutions]) {
+      if (e.method !== 'admin_confirmation' && !finding.references.length)
+        ctx.addIssue({ code: 'custom', message: 'Each finding requires a cited reference.' })
       if (finding.references.some((index) => index >= e.references.length))
         ctx.addIssue({ code: 'custom', message: 'Evidence reference index is out of range.' })
     }

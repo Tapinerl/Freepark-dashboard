@@ -16,7 +16,7 @@ export default function Overview() {
   const dashboard = useDashboard()
   const sources = useSources()
   const locations = usePublished(0, 25)
-  const [layer, setLayer] = useState<'coverage' | 'published'>('coverage')
+  const [layer, setLayer] = useState<'coverage' | 'published'>('published')
   const [selected, setSelected] = useState<string>()
   const records = useMemo(() => (locations.data?.data || []).map(toParkingRecord), [locations.data])
   const chosen = records.find((r) => r.id === selected)
@@ -59,7 +59,9 @@ export default function Overview() {
         <Metric label="Automated moderation" note="Automated moderation is not enabled" />
       </section>
       <section className="coverage-section">
-        <SectionHeader title="Parking Demand & Coverage">
+        <SectionHeader
+          title={layer === 'published' ? 'Published parking spots' : 'Parking Demand & Coverage'}
+        >
           <div className="segmented" aria-label="Future map modes">
             {['Coverage gaps', 'Search demand', 'Community spots'].map((label) => (
               <button key={label} disabled title={`${label} data is not available yet.`}>
@@ -81,7 +83,9 @@ export default function Overview() {
                     ? 'Live locations are paused in demo mode'
                     : locations.isError
                       ? 'Published locations could not be loaded'
-                      : `${formatNumber(locations.data?.pagination.total)} published locations · 5 km search area`
+                      : locations.isLoading
+                        ? 'Loading published parking spots…'
+                        : `${formatNumber(locations.data?.pagination.total)} published ${locations.data?.pagination.total === 1 ? 'location' : 'locations'} · 5 km search area`
               }
             />
             <div className="map-caption">
@@ -117,11 +121,19 @@ export default function Overview() {
               </>
             ) : (
               <>
-                <h3>Verified data comes first.</h3>
+                <h3>
+                  {layer === 'published'
+                    ? 'Published parking locations'
+                    : 'Verified data comes first.'}
+                </h3>
                 <p className="area-description">
-                  Demand and community data will support coverage analysis once available.
+                  {layer === 'published'
+                    ? 'Select a parking spot on the map to see its source and parking type.'
+                    : 'Demand and community data will support coverage analysis once available.'}
                 </p>
-                <Badge>Demand data unavailable</Badge>
+                <Badge tone={layer === 'published' ? 'success' : 'neutral'}>
+                  {layer === 'published' ? 'Verified · published' : 'Demand data unavailable'}
+                </Badge>
               </>
             )}
             <div className="area-panel-bottom">
