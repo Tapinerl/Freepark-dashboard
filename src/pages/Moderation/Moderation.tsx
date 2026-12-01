@@ -14,7 +14,10 @@ export default function Moderation() {
       </PageHeader>
       <Tabs label="Submission status" options={statuses} value={status} onChange={setStatus} />
       <div className="moderation-layout">
-        <section className="table-panel">
+        <section className="table-panel" aria-labelledby="community-submissions-heading">
+          <h2 id="community-submissions-heading" className="sr-only">
+            Community submissions
+          </h2>
           <DataTable
             caption={`${status} community submissions`}
             headings={['Submission', 'Location', 'Evidence', 'Submitted', 'Status']}
